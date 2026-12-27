@@ -22,6 +22,8 @@ def report_family(out,details):
         if last_error:out(last_error)
 
 def family_news(k,a,b,now):
+    if k in ('weddings','divorces','externalWeddings','externalDivorces'):
+        track_parents(k,a.sim_id,b.sim_id,now)
     family_stats[k]+=1
     news=book.family.setdefault('news',[])
     news.append([now,k,a.sim_id,b.sim_id])

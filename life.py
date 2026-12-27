@@ -353,6 +353,7 @@ def background_tick(handle):
                 else:background_one(info,now)
             except Exception as exc:error(exc)
         process_homes(now)
+        process_support(now)
     except Exception as exc:error(exc)
 
 def schedule():

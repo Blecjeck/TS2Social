@@ -40,6 +40,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # PROGRESS_CODE
 # FAMILY_CODE
 # HOUSING_CODE
+# CARE_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -285,6 +286,7 @@ def factor(sim,k,target,now):
             bonds[partner]=(100+max(-100,min(100,round(value))),bits)
         idx,bits=bonds[partner]
         weight*=social_factor(info,partner,now,k,traits,values,bits,idx)
+        if k in FRIENDLY and visiting_pair(info.sim_id,partner,now):weight*=1.35
         if k in CURVES:weight*=CURVES[k][idx]
         if bits:
             stats['sentiments']+=1
@@ -381,7 +383,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.9 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.10 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -429,6 +431,10 @@ def install():
     @commands.Command('ts2social.progress',command_type=commands.CommandType.Live)
     def progress(_connection=None):
         report_changes(commands.CheatOutput(_connection))
+
+    @commands.Command('ts2social.support',command_type=commands.CommandType.Live)
+    def show_support(_connection=None):
+        report_support(commands.CheatOutput(_connection))
 
     @commands.Command('ts2social.housing',command_type=commands.CommandType.Live)
     def show_housing(_connection=None):

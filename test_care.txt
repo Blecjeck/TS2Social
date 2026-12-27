@@ -1,0 +1,74 @@
+# Continue from the external divorce, restoring the 0.9 news journal.
+services.active_household_id=lambda:999
+x.spouse_sim_id=y.spouse_sim_id=None
+book.family.pop('parents',None)
+book.family.pop('careInit',None)
+minute=(minute//DAY+1)*DAY+17*60
+bonds={child.sim_id:20}
+x.relationship_tracker.get_relationship_score=lambda sid:bonds[sid]
+x.relationship_tracker.add_relationship_score=lambda sid,gain:bonds.update({sid:bonds[sid]+gain})
+process_support(minute)
+assert bonds[child.sim_id]==24 and book.family['careLog'][-1][1]=='away'
+assert (child.sim_id,x.sim_id) in book.rows
+payer=x.household.funds
+recipient=y.household.funds
+assert payer.money==13000
+minute+=DAY
+process_support(minute)
+assert payer.money==12500 and recipient.money==13501
+assert bonds[child.sim_id]==25 and book.family['careLog'][-1][1]=='call'
+service.cb()
+z=object()
+clock()
+process_support(minute)
+assert payer.money==12500 and bonds[child.sim_id]==25
+minute+=2*DAY
+services.current_zone_id=lambda:hy.home_zone_id
+invited=[]
+sys.modules['venues.venue_constants']=N(NPCSummoningPurpose=N(DEFAULT=1))
+z=N(venue_service=N(active_venue=N(summon_npcs=lambda guests,purpose,host:invited.append(guests[0].sim_id))))
+child.get_sim_instance=lambda:N(is_on_active_lot=lambda:True)
+x.get_sim_instance=lambda:None
+process_support(minute)
+process_support(minute)
+assert invited==[x.sim_id] and bonds[child.sim_id]==25,last_error
+assert visiting_pair(child.sim_id,x.sim_id,minute)
+assert not visiting_pair(child.sim_id,x.sim_id,minute+181)
+assert not visiting_pair(child.sim_id,y.sim_id,minute)
+x.get_sim_instance=lambda:N(is_on_active_lot=True)
+process_support(minute+60)
+assert bonds[child.sim_id]==29 and book.family['careLog'][-1][1]=='visit'
+minute+=5*DAY
+services.active_household_id=lambda:hy.id
+process_support(minute)
+assert payer.money==12500
+services.active_household_id=lambda:999
+payer.money=1025
+process_support(minute)
+assert payer.money==1000 and recipient.money==13526
+minute+=7*DAY
+process_support(minute)
+assert payer.money==1000 and recipient.money==13526
+assign(child,x.household)
+services.current_zone_id=lambda:77
+y.relationship_tracker.add_relationship_score=lambda sid,gain:None
+process_support(minute)
+minute+=DAY
+process_support(minute)
+assert payer.money==1500 and recipient.money==13026
+cmds['ts2social.support']()
+child.age=N(name='YOUNGADULT')
+minute+=7*DAY
+process_support(minute)
+assert not book.family['parents'] and payer.money==1500
+track_parents('divorces',x.sim_id,y.sim_id,minute)
+assert book.family['parents']
+track_parents('weddings',y.sim_id,x.sim_id,minute)
+assert not book.family['parents']
+sys.modules['sims.funds'].transfer_funds=reject
+try:pay_support(x,y,[child],{},minute)
+except RuntimeError:pass
+else:raise AssertionError()
+assert payer.money==1500 and recipient.money==13026
+assert not stats['errors'],last_error
+print('Support, reserve, reversal, rollback, age, contact, visitor confirmation and reload OK')
