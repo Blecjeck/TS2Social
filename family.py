@@ -81,7 +81,7 @@ def drop_steady(a,b):
 
 def set_relationship(a,b,kind):
     from relationships.global_relationship_tuning import RelationshipGlobalTuning as R
-    if not available_pair(a,b):return False
+    if not available_pair(a,b) or not story_allow('romance',a,b):return False
     marriage=R.MARRIAGE_RELATIONSHIP_BIT
     steady=R.STEADY_RELATIONSHIP_BIT
     tracker=a.relationship_tracker
@@ -129,6 +129,7 @@ def observe_birth(info,now):
     elif now-stamp>14*DAY:del rec['expecting']
 
 def try_child(a,b,now):
+    if not story_allow('child',a,b):return
     if not available_pair(a,b) or a.spouse_sim_id!=b.sim_id or b.spouse_sim_id!=a.sim_id:return
     if not compatible(a,b) or not compatible(a,b,True):return
     if any(x.is_pregnant or len(child_ids(x))>=3 or 'expecting' in family_journal(x)
@@ -166,7 +167,7 @@ def pick_partner(a,now):
     ranked=[]
     for b in contacts(a):
         if not available_pair(a,b) or current_pair(b):continue
-        if a.household_id==b.household_id:continue
+        if a.household_id==b.household_id or not story_allow('romance',b):continue
         rec=family_journal(b)
         if rec.get('cooldown',0)>now or now-rec.get('turn',-DAY)<DAY:continue
         interest=rec.get('interest')
@@ -206,11 +207,14 @@ def family_turn(a,now):
     if now-first.get('turn',-DAY)<DAY or first.get('cooldown',0)>now:return
     if now-first.get('scanned',-DAY)<360:return
     first['scanned']=now
+    if not a.spouse_sim_id and not story_allow('romance',a):return
     b=pick_partner(a,now)
     if not b or not available_pair(a,b):return
     second=family_journal(b)
     if now-second.get('turn',-DAY)<DAY or second.get('cooldown',0)>now:return
     married=a.spouse_sim_id==b.sim_id
+    can_romance=story_allow('romance',a,b)
+    if not can_romance and not (married and story_allow('child',a,b)):return
     dating=b.sim_id in steady_ids(a) or a.sim_id in steady_ids(b)
     engaged=a.fiance_sim_id==b.sim_id or b.fiance_sim_id==a.sim_id
     if not married and not compatible(a,b):return
@@ -231,6 +235,7 @@ def family_turn(a,now):
     # Do not let hearsay alone trigger divorce or nostalgia mask a native crisis.
     native=min(native_rel(a,b.sim_id),native_rel(b,a.sim_id))
     crisis=native<=low or love<=low or (anger>=0.65 or betrayal) and (love<20 or friend<20)
+    if crisis and not can_romance:return
     if crisis and (married or dating):
         if now-record.get('lastBad',-10*DAY)>2*DAY:record['bad']=0
         record['bad']=record.get('bad',0)+1
@@ -251,7 +256,7 @@ def family_turn(a,now):
                 state['cooldown']=now+7*DAY
             record.clear()
         return
-    record['bad']=0
+    if can_romance:record['bad']=0
     if anger or betrayal or friend<15 or love<0:return
     if not compatible(a,b):return
     spark=chemistry(a,b,now)[2]
@@ -261,6 +266,7 @@ def family_turn(a,now):
         since=record.setdefault('married',now)
         if now-since>=3*DAY and friend>=50 and love>=50 and roll('child')<0.18:
             try_child(a,b,now)
+    if not can_romance:return
     if not (married or dating or engaged) and love==0 and roll('attraction')>0.38*attraction:return
     if not married:
         first['interest']=[b.sim_id,now]

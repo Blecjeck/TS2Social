@@ -3,6 +3,8 @@ class Home:
     hidden=is_player_household=False
     account=name='NPC'
     def __init__(self,hid,money,zid=0):
+        self.story_progression_rule_set=FakeRules()
+        self.story_progression_tracker=tracker_double()
         self.id=hid
         self.home_zone_id=zid
         self.free_slot_count=8

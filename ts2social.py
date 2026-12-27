@@ -45,6 +45,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # EVENT_CODE
 # RELATION_CODE
 # CHEMISTRY_CODE
+# NEIGHBORHOOD_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -224,13 +225,16 @@ def label(obj):
     return getattr(obj,'__name__',type(obj).__name__).lower()
 
 def clock():
-    global zone
+    global zone,story_lookup_time
     current = services.current_zone()
     if current is not zone:
         history.clear()
         snapshots.clear()
         candidate_log.clear()
         chem_cache.clear()
+        story_catalog.clear()
+        story_lookup_time=None
+        story_blocks.clear()
         zone = current
         bind_memory(int(services.time_service().sim_now.absolute_minutes()))
         if getattr(current,'is_zone_running',False):
@@ -435,7 +439,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.14.1 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.15 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -541,6 +545,10 @@ def install():
         global changes_enabled
         changes_enabled=not changes_enabled
         report_changes(commands.CheatOutput(_connection))
+
+    @commands.Command('ts2social.stories',command_type=commands.CommandType.Live)
+    def show_stories(suffix:str='',_connection=None):
+        report_stories(commands.CheatOutput(_connection),suffix)
 
     @commands.Command('ts2social.chemistry',command_type=commands.CommandType.Live)
     def show_chemistry(first:str='',second:str='',_connection=None):

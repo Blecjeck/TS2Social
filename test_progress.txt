@@ -83,7 +83,7 @@ b.degree_tracker=N(previous_majors=[1])
 assert actual_progress(a,'graduates')==(1,3)
 services.business_service=lambda:N(get_business_managers_for_household=lambda h:{1:N(get_star_rating=lambda:5),2:N(get_star_rating=lambda:3)})
 assert actual_progress(a,'businesses')==(1,5)
-pet=N(is_pet=True,sim_id=98765,age=N(name='CHILD'),get_traits=lambda:[obj('trait_Pets_TrainingCommand_'+str(i)) for i in range(5)])
+pet=N(story_progression_tracker=tracker_double(),is_pet=True,sim_id=98765,age=N(name='CHILD'),get_traits=lambda:[obj('trait_Pets_TrainingCommand_'+str(i)) for i in range(5)])
 a.household.sim_info_gen=lambda:[pet]
 s['goal']='raisedpets'
 observe_milestones(a,s,minute)

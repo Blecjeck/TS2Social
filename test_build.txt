@@ -10,6 +10,7 @@ src=src.replace('# DECISION_CODE',open('decisions.py',encoding='utf-8').read())
 src=src.replace('# EVENT_CODE',open('events.py',encoding='utf-8').read())
 src=src.replace('# RELATION_CODE',open('relations.py',encoding='utf-8').read())
 src=src.replace('# CHEMISTRY_CODE',open('chemistry.py',encoding='utf-8').read())
+src=src.replace('# NEIGHBORHOOD_CODE',open('neighborhood.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 N=types.SimpleNamespace
 class Population:
@@ -156,6 +157,7 @@ exec(open('test_decisions.txt').read())
 exec(open('test_memory.txt').read())
 assert changes_enabled
 changes_enabled=False
+exec(open('story_fixture.txt').read())
 exec(open('test_life.txt').read())
 changes_enabled=True
 assert family_enabled
@@ -170,6 +172,7 @@ exec(open('test_events.txt').read())
 exec(open('test_relations.txt').read())
 exec(open('test_chemistry.txt',encoding='utf-8').read())
 exec(open('test_dlc.txt').read())
+exec(open('test_stories.txt',encoding='utf-8').read())
 print('OK')
 open('ts2social.pyc','wb').write(importlib.util.MAGIC_NUMBER+bytes(12)+marshal.dumps(code))
 

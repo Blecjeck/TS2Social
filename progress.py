@@ -109,6 +109,9 @@ def job_day(info,s,now):
         s.update(jobKey=ident,jobLevel=old,shifts=0)
     s['shifts']+=1
     track=job.current_track_tuning
+    if not story_allow('career',info):
+        s['shifts']=0
+        return
     if s['shifts']<5 or old>=10 or not job.can_change_level():return
     if job.level+1>=len(track.career_levels) and not track.branches:return
     if not away(info):return
@@ -124,6 +127,7 @@ def friendship(info,s,now):
     if not s['met']:return
     peer=services.sim_info_manager().get(s['met'])
     if not peer or not away(peer) or peer.sim_id==info.sim_id:return
+    if not story_allow('friends',info,peer):return
     ledger=s.setdefault('socialDays',{})
     day=now//1440
     key=str(peer.sim_id)
@@ -148,6 +152,7 @@ def introduce(info,s,now):
     if not changes_enabled or not enabled or age_name(info) not in ADULTS:return
     day=now//1440
     if s.get('introDay',-1)>=day or rank_seed(info.sim_id,day,'intro')>=0.24:return
+    if not story_allow('friends',info):return
     known={x.sim_id for x in contacts(info)}
     if len(known)>=45:return
     group=tuple(services.sim_info_manager().get_all())
@@ -158,11 +163,13 @@ def introduce(info,s,now):
         if p.sim_id in known or p.sim_id==info.sim_id or not away(p):continue
         if age_name(p) not in ADULTS or info.household_id==p.household_id:continue
         if book.feelings(info.sim_id,p.sim_id,now)[0] or book.feelings(p.sim_id,info.sim_id,now)[0]:continue
+        if not story_allow('friends',p):continue
         s.update(activity='greet',met=p.sim_id,introDay=day)
         return
 
 def apply_progress(info,s,now):
     if not enabled or not changes_enabled or not away(info):return
+    if not story_allow(None,info):return
     if s.get('effectPeriod',-1)>=now//360:return
     s['effectPeriod']=now//360
     guard_effect(practice,info,s)

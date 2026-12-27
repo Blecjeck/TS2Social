@@ -113,6 +113,7 @@ def support_pair(pair,now):
     if not a or not b:return True
     if not grown(a) or not grown(b) or a.spouse_sim_id==b.sim_id or b.spouse_sim_id==a.sim_id:return False
     if not care_allowed(a) or not care_allowed(b) or a.household_id==b.household_id:return True
+    if not story_allow(None,a,b):return True
     shared=child_ids(a)&child_ids(b)
     children=[manager.get(i) for i in sorted(shared)]
     minors=[c for c in children if c and c.is_human and age_name(c) in
@@ -122,7 +123,7 @@ def support_pair(pair,now):
         if not kids:continue
         plan=pair['plans'].setdefault(str(p.sim_id),dict(pay=now+DAY,visit=now,call=now))
         if now>=plan['pay']:pay_support(p,other,kids,plan,now)
-        visit_children(p,other,kids,plan,now)
+        if story_allow('friends',p,*kids):visit_children(p,other,kids,plan,now)
     return bool(minors or now-pair['since']<14*DAY or any(c is None for c in children))
 
 def process_support(now):

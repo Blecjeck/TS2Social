@@ -143,6 +143,7 @@ def relay_story(speaker,listener,now,explicit=False,mean=False,topic=''):
     trust=bond_score(listener,sid,now)
     if trust<0:return
     if not explicit:
+        if not story_allow('friends',speaker,listener):return
         traits=read_traits(speaker)[1]
         chance=REL['decisions']['gossip']+12*('outgoing' in traits)+18*('mean' in traits)-15*('shy' in traits)
         if rank_seed(sid+17*lid,now//360,'rumour')*100>=chance:return
@@ -161,6 +162,9 @@ def relay_story(speaker,listener,now,explicit=False,mean=False,topic=''):
         if best is None or weight>best[0]:best=(weight,x)
     if not best:return
     stamp,k,who,other,origin,via,hops,power,learned=best[1]
+    if not explicit and who!=sid and (k in NEGATIVE or k in POSITIVE):
+        subject=services.sim_info_manager().get(who)
+        if not subject or not story_allow('friends',subject):return
     strength=round(power*0.65)
     if strength<RULES['strengths'][2]/4:return
     defended=False

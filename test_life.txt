@@ -8,7 +8,7 @@ def make_info(sid,onlot=False):
     i=N(is_human=True,is_npc=True,age=N(name='ADULT'),sim_id=sid,household_id=1000+sid,
         is_instanced=lambda:onlot,relationship_tracker=r,get_traits=lambda:[],
         genealogy=N(get_children_sim_ids_gen=lambda:[]),all_skills=[],
-        household=N(funds=N(money=1000)),career_tracker=N(careers={},currently_at_work=False))
+        story_progression_tracker=tracker_double(),household=story_home(funds=N(money=1000)),career_tracker=N(careers={},currently_at_work=False))
     population.append(i)
     return i
 manager=Population()

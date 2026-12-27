@@ -1,0 +1,14 @@
+class FakeRules:
+    def __init__(self):
+        self.enabled=True
+        self.disabled=set()
+    def verify(self,rules):
+        return self.enabled and all(r.guid64 not in self.disabled for r in rules)
+def tracker_double():
+    return N(current_arcs=(),historical_arcs=())
+def story_home(**kw):
+    return N(story_progression_rule_set=FakeRules(),story_progression_tracker=tracker_double(),sim_info_gen=lambda:(),**kw)
+native_service=N(story_progression_enabled=True,unprotected_households_rule_set=FakeRules())
+services.get_story_progression_service=lambda:native_service
+original_resource=story_resource
+story_resource=lambda key:N(guid64=key)

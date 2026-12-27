@@ -202,9 +202,24 @@ def decide_home(job):
     if not all(family_ready(p) and not home_busy(p.household) for p in (a,b)):
         job['reason']='семья занята или защищена'
         return
-    if split:plan=home_plan(a,b,True)
+    if split:
+        reason=move_permission(a,b,True)
+        if reason:
+            if move_denied(reason):return reason
+            job['reason']=reason
+            return
+        plan=home_plan(a,b,True)
     else:
-        plans=[home_plan(x,y,False) for x,y in ((a,b),(b,a))]
+        plans=[]
+        blocked=[]
+        for x,y in ((a,b),(b,a)):
+            reason=move_permission(x,y,False)
+            if not reason:plans.append(home_plan(x,y,False))
+            else:blocked.append(reason)
+        if not plans:
+            if all(move_denied(r) for r in blocked):return reason
+            job['reason']=next(r for r in blocked if not move_denied(r))
+            return
         choices=[t for t in plans if len(t[0])<=t[1].household.free_slot_count
                  and t[1].household.funds.money+t[2]<=t[1].household.funds.MAX_FUNDS
                  and (len(t[0])<len(list(t[0][0].household.sim_info_gen())) or empty_inventory(t[0][0].household))]

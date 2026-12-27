@@ -302,7 +302,7 @@ def personal_factor(info,k,now,idx,peer=0):
     return mult
 
 def background_one(info,now):
-    if not away(info):return
+    if not away(info) or not story_allow(None,info):return
     s=personal(info,now)
     period=now//360
     if s['period']>=period:return
@@ -320,10 +320,10 @@ def background_one(info,now):
     decision=decision_state(info,traits,values)
     drive+=0.30*(decision[0]['outgoing']-0.5)+0.20*decision[1].get('social',0)
     if decision[2]:drive*=0.5
-    if rank_seed(info.sim_id,period,'contact')<drive:
+    if rank_seed(info.sim_id,period,'contact')<drive and story_allow('friends',info):
         options=[]
         for peer in contacts(info):
-            if not away(peer) or peer.sim_id==info.sim_id:continue
+            if not away(peer) or peer.sim_id==info.sim_id or not story_allow('friends',peer):continue
             friendship=bond_score(info,peer.sim_id,now)
             if friendship is None or friendship<=0:continue
             if friendship<RULES['contact_levels'][1] and (info.sim_id,peer.sim_id) not in book.rows and peer.sim_id not in desired:continue

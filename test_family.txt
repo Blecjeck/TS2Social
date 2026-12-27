@@ -28,7 +28,7 @@ def add_score(sid,amount,track):
     assert track is romantic_track
     rstate['love']+=amount
 for x in pair:
-    x.household=N(hidden=False,home_zone_id=8,free_slot_count=3)
+    x.household=story_home(hidden=False,home_zone_id=8,free_slot_count=3)
     x.gender=x.sim_id%2
     x.fiance_sim_id=x.spouse_sim_id=None
     x.is_pregnant=False

@@ -23,6 +23,8 @@ def audit(root):
     for category in ('emotional','physical','woohoo'):
         for value in ('yes','no'):
             targets.add('trait_relexpectations_' + category + 'exclusivity_' + value)
+    targets.update('storyprogressionruledisplayinfo_'+name for name in
+                   ('friendshipupdate','romanceupdate','havechild','joincareer','movein','moveout'))
     missing = set(targets)
     paths = sorted(set(root.glob('[EGS]P*/Simulation*.package')) |
                    set(root.glob('Delta/[EGS]P*/Simulation*.package')) |
