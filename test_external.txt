@@ -1,0 +1,74 @@
+# External events use the same native transfer and custody path.
+sys.modules['sims.funds'].transfer_funds=pay
+lots.append(lot(80))
+bits.clear()
+book.family={}
+x,y=make_info(60001),make_info(60002)
+hx,hy=Home(601,10001),Home(602,16000,26)
+assign(x,hx)
+assign(y,hy)
+x.spouse_sim_id,y.spouse_sim_id=y.sim_id,x.sim_id
+people=(y,x)
+for p in people:p.relationship_tracker.get_all_bits=lambda sid:bits
+observe_marriages(people,minute)
+assert not book.family.get('housing') and not family_stats['externalWeddings']
+x.spouse_sim_id=None
+observe_marriages(people,minute+60)
+x.spouse_sim_id=y.sim_id
+observe_marriages(people,minute+120)
+assert not family_stats['externalWeddings']
+y.is_dead=True
+x.spouse_sim_id=None
+observe_marriages(people,minute+180)
+assert not family_stats['externalDivorces']
+book.family={}
+y.is_dead=False
+y.spouse_sim_id=None
+minute+=240
+observe_marriages(people,minute)
+service.cb()
+z=object()
+clock()
+assert book.family['spouses'][str(x.sim_id)]==0
+x.spouse_sim_id,y.spouse_sim_id=y.sim_id,x.sim_id
+y.is_instanced=lambda:True
+observe_marriages(people,minute)
+process_homes(minute)
+assert family_stats['externalWeddings']==1 and book.family['housing']
+y.is_instanced=lambda:False
+observe_marriages(people,minute+60)
+process_homes(minute+60)
+assert x.household is hy and hy.funds.money==26001
+assert book.family['moves'][-1]['external']
+child=make_info(60003)
+child.age=N(name='CHILD')
+assign(child,hy)
+for p in people:p.genealogy.get_children_sim_ids_gen=lambda:[child.sim_id]
+y.relationship_tracker.get_relationship_score=lambda sid:90
+x.relationship_tracker.get_relationship_score=lambda sid:10
+x.spouse_sim_id=y.spouse_sim_id=None
+bits.add(divorce_bit)
+observe_marriages(people,minute+120)
+process_homes(minute+120)
+assert family_stats['externalDivorces']==1 and child.household is y.household
+assert x.household is not hy and x.household.funds.money==13000 and hy.funds.money==13001
+observe_marriages(people,minute+180)
+process_homes(minute+180)
+assert len(book.family['moves'])==2 and family_stats['externalDivorces']==1
+bits.clear()
+x.spouse_sim_id,y.spouse_sim_id=y.sim_id,x.sim_id
+queue_home(x,y,False,minute+240)
+observe_marriages(people,minute+240)
+assert family_stats['externalWeddings']==1
+x.spouse_sim_id=y.spouse_sim_id=None
+observe_marriages(people,minute+300)
+assert family_stats['externalDivorces']==1
+observe_marriages(people,minute+360)
+assert family_stats['externalDivorces']==2 and not book.family['housing']
+assert x.household.funds.money==13000
+services.active_household_id=lambda:hy.id
+x.spouse_sim_id,y.spouse_sim_id=y.sim_id,x.sim_id
+observe_marriages(people,minute+420)
+assert family_stats['externalWeddings']==1 and not book.family['housing']
+assert not stats['errors'],last_error
+print('External marriage, divorce, custody, reload, widowhood, duplicate and active guards OK')

@@ -158,6 +158,7 @@ exec(open('test_progress.txt').read())
 family_enabled=True
 exec(open('test_family.txt').read())
 exec(open('test_housing.txt').read())
+exec(open('test_external.txt').read())
 print('OK')
 open('ts2social.pyc','wb').write(importlib.util.MAGIC_NUMBER+bytes(12)+marshal.dumps(code))
 

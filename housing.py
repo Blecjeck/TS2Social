@@ -1,11 +1,80 @@
-# Only events produced by family_turn can schedule household changes.
-def queue_home(a,b,split,now):
+def queue_home(a,b,split,now,external=False):
     jobs=book.family.setdefault('housing',{})
     key='{}:{}'.format(*sorted((a.sim_id,b.sim_id)))
+    # Record our own transitions immediately, before the next world scan.
+    seen=book.family.get('spouses')
+    if seen is not None:
+        seen[str(a.sim_id)]=0 if split else b.sim_id
+        seen[str(b.sim_id)]=0 if split else a.sim_id
     jobs.pop(key,None)
     if (a.household_id==b.household_id)==split:
         jobs[key]=dict(ids=[a.sim_id,b.sim_id],homes=[a.household_id,b.household_id],
-                       split=split,time=now,reason='ожидание')
+                       split=split,time=now,external=external,reason='ожидание')
+
+def observe_marriages(people,now):
+    if not (enabled and changes_enabled and family_enabled) or book.status in ('read failed','write failed'):return
+    living={p.sim_id:p for p in people if p and grown(p) and getattr(p,'household_id',0)}
+    if not living:return
+    current={str(i):getattr(p,'spouse_sim_id',0) or 0 for i,p in living.items()}
+    old=book.family.get('spouses')
+    book.family['stamp']=now
+    if old is None:
+        book.family['spouses']=current
+        return
+    pending=book.family.setdefault('possibleDivorces',{})
+    waiting={}
+    # Keep the last mutual state while the game updates the two sides.
+    for i in living:
+        sid=str(i)
+        other=str(old.get(sid,0))
+        if old.get(other)==i and other in current and (
+                (current[sid]==0 and current[other]==i) or
+                (current[sid]==int(other) and current[other]==0)):
+            current[sid],current[other]=int(other),i
+    for i,a in living.items():
+        sid=str(i)
+        partner=current[sid] or old.get(sid,0)
+        if not partner or i>=partner or partner not in living:continue
+        b=living[partner]
+        other=str(partner)
+        key='{}:{}'.format(i,partner)
+        if current[sid]==partner and current[other]==i:
+            # A newly imported, already married household has no prior history.
+            if sid not in old and other not in old:continue
+            if (sid not in old and old.get(other)==i) or (other not in old and old.get(sid)==partner):continue
+            if old.get(sid)==partner and old.get(other)==i:continue
+            split=False
+        elif not current[sid] and not current[other] and old.get(sid)==partner and old.get(other)==i:
+            from relationships.global_relationship_tuning import RelationshipGlobalTuning as R
+            marriage=R.MARRIAGE_RELATIONSHIP_BIT
+            if has_relation(a,b,marriage) or has_relation(b,a,marriage):
+                current[sid],current[other]=partner,i
+                continue
+            # Some mods remove the marriage without adding the divorced bit.
+            started=pending.get(key,now)
+            if now-started<60:
+                try:former=family_resource('romantic-divorced',True)
+                except LookupError:former=None
+                if former is None or not (has_relation(a,b,former) or has_relation(b,a,former)):
+                    waiting[key]=started
+                    current[sid],current[other]=partner,i
+                    continue
+            split=True
+        else:continue
+        if not (a.is_npc and b.is_npc) or services.active_household_id() in (a.household_id,b.household_id):continue
+        if any(not p.household or getattr(p.household,'is_player_household',False) or p.household.hidden for p in (a,b)):continue
+        queue_home(a,b,split,now,external=True)
+        record=book.family.setdefault('couples',{}).setdefault(key,{})
+        record.clear()
+        if split:
+            for p in (a,b):
+                state=family_journal(p)
+                state.pop('interest',None)
+                state['cooldown']=now+7*DAY
+        else:record['married']=now
+        family_news('externalDivorces' if split else 'externalWeddings',a,b,now)
+    book.family['spouses']=current
+    book.family['possibleDivorces']=waiting
 
 def grown(p):
     return p.is_human and age_name(p) in ADULTS and not getattr(p,'is_ghost',False) and not getattr(p,'is_dead',False)
@@ -123,8 +192,12 @@ def decide_home(job):
     a,b=[services.sim_info_manager().get(i) for i in job['ids']]
     split=job['split']
     if not a or not b or [a.household_id,b.household_id]!=job['homes']:return 'отменено'
+    if not grown(a) or not grown(b):return 'отменено'
     if split:
         if a.spouse_sim_id or b.spouse_sim_id:return 'отменено'
+        if job.get('external'):
+            from relationships.global_relationship_tuning import RelationshipGlobalTuning as R
+            if any(has_relation(x,y,R.MARRIAGE_RELATIONSHIP_BIT) for x,y in ((a,b),(b,a))):return 'отменено'
     elif a.spouse_sim_id!=b.sim_id or b.spouse_sim_id!=a.sim_id:return 'отменено'
     if not all(family_ready(p) and not home_busy(p.household) for p in (a,b)):
         job['reason']='семья занята или защищена'
@@ -168,9 +241,10 @@ def report_homes(out):
     jobs=book.family.get('housing',{})
     out('В очереди переездов — {}'.format(len(jobs)))
     for row in list(jobs.values())[:3]:
-        out('{} + {} | {}'.format(*map(name,row['ids']),row['reason']))
+        out(('Вне мода | ' if row.get('external') else '')+'{} + {} | {}'.format(*map(name,row['ids']),row['reason']))
     for row in reversed(book.family.get('moves',[])[-6:]):
         line='День {} | {} | '.format(row['day'],row['result'])
+        if row.get('external'):line+='вне мода | '
         if 'mover' in row:
             line+='{} | {} §'.format(name(row['mover']),row['amount'])
             if row['split']:line+=' | общих детей у {} — {}'.format(name(row['stay']),row['shared'])

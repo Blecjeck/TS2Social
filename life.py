@@ -342,7 +342,10 @@ def background_tick(handle):
         manager=services.sim_info_manager()
         LIFE_STATS['ticks']+=1
         # One sixth of the population per hour, no catch-up on loading a save.
-        for info in tuple(manager.get_all()):
+        people=tuple(manager.get_all())
+        try:observe_marriages(people,now)
+        except Exception as exc:error(exc)
+        for info in people:
             try:
                 if info.sim_id%6!=now//60%6 or not eligible_life(info):continue
                 if info.is_instanced():
@@ -374,6 +377,7 @@ def install_background():
             now=clock()
             bind_memory(now)
             schedule()
+            observe_marriages(tuple(self.get_all()),now)
         except Exception as exc:error(exc)
         return result
     SimInfoManager.on_loading_screen_animation_finished=ready

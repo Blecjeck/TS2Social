@@ -1,9 +1,11 @@
 # Adult-only family decisions in the same scheduler as other off-lot actions.
 family_enabled=True
 DAY=1440
-family_stats=dict(checked=0,romance=0,dates=0,steady=0,weddings=0,breakups=0,divorces=0,pregnancies=0,births=0)
+family_stats=dict(checked=0,romance=0,dates=0,steady=0,weddings=0,breakups=0,divorces=0,pregnancies=0,births=0,
+                  externalWeddings=0,externalDivorces=0)
 family_note=''
 family_names={'romance':'Симпатия','dates':'Свидание','steady':'Начали встречаться',
+              'externalWeddings':'Брак вне мода','externalDivorces':'Развод вне мода',
               'weddings':'Брак','breakups':'Расставание','divorces':'Развод',
               'pregnancies':'Беременность','births':'Рождение ребёнка'}
 
