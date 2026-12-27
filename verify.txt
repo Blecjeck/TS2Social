@@ -11,6 +11,8 @@ import marshal,types
 expected_methods={
     'autonomy/autonomy_modes':{'_create_and_score_mixers':4,'_calculate_interaction_score':8},
     'interactions/base/interaction':{'_trigger_interaction_complete_test_event':1},
+    'sims/sim_info':{'is_in_travel_group':2,'travel_group_id':1},
+    'careers/career_base':{'get_current_gigs':1,'is_at_active_event':1,'active_assignments':1},
     'sims/sim':{'can_see':2},
     'sims/sim_info_manager':{'on_loading_screen_animation_finished':1},
     'sims/household_manager':{'switch_sim_from_household_to_target_household':6},
@@ -27,4 +29,4 @@ for mod,required in expected_methods.items():
     signatures={(f.co_name,f.co_argcount) for f in functions_in(module)}
     for item in required.items():
         assert item in signatures,(mod,item)
-print('12 game methods: names and positional argument counts OK')
+print(sum(map(len,expected_methods.values())), 'game methods: names and positional argument counts OK')

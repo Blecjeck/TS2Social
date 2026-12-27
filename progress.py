@@ -61,12 +61,24 @@ def practice(info,s):
     stat.add_value(min(18,stat.max_value-before))
     verified('skill',info,before,stat.get_value())
 
+def pack_job(job):
+    name=label(job)+' '+label(getattr(job,'current_track_tuning',None))
+    if any(token in name for token in ('_active_', 'detective', 'interiordecorator','freelanc','oddjob','_npc')):return True
+    gigs=getattr(job,'get_current_gigs',None)
+    if gigs and gigs():return True
+    for field in ('is_at_active_event','active_assignments'):
+        flag=getattr(job,field,False)
+        if callable(flag):flag=flag()
+        if flag:return True
+    return False
+
 def paid_job(info):
     from careers.career_enums import CareerCategory
     tracker=getattr(info,'career_tracker',None)
     if not tracker:return None
     for job in tracker.careers.values():
         if getattr(job,'career_category',None)!=CareerCategory.Work:continue
+        if pack_job(job):continue
         text=label(job)+' '+label(job.current_track_tuning)
         if any(w in text for w in ('_npc','volunteer','school','universitycourse','freelanc','retire','oddjob','unpaid')):continue
         if not job.current_track_tuning.career_levels:continue
@@ -76,6 +88,8 @@ def job_day(info,s,now):
     if age_name(info) not in ADULTS:return
     day=now//1440
     if s.get('workDay',-1)>=day or now%1440<480:return
+    careers=getattr(getattr(info,'career_tracker',None),'careers',{}) or {}
+    if any(pack_job(job) for job in careers.values()):return
     job=paid_job(info)
     if job is None and s['activity'] not in ('paint','write','garden','guitar','piano','violin','fish','repair'):return
     amount=max(0,min(400,int(job.get_hourly_pay())*2)) if job else 35
@@ -228,7 +242,7 @@ def extra_progress(info,goal,s,now):
 def observe_interaction(actor,other,name,now,interaction=None):
     if not enabled or any(x in name for x in ('reject','decline','cancel','failed','askabout','talkabout')):return
     if 'woohoo' in name and other and 'tryforbaby' not in name:
-        if any(x in name for x in ('ask','discuss','want','reaction','fantasy','invite','propose','gossip','interest','partner')):return
+        if romance_category(name,None)!='woohoo':return
         if age_name(actor) not in ADULTS or age_name(other) not in ADULTS:return
         for who,peer in ((actor,other),(other,actor)):
             s=personal(who,now)
@@ -243,7 +257,9 @@ def observe_interaction(actor,other,name,now,interaction=None):
 
 def event_result(event):
     name=label(event)
-    date=name.startswith(('situation_date','date_situation','situation_romanticdate'))
+    date=name.startswith(('situation_date','date_situation','situation_romanticdate','situation_cad_blinddate_date_',
+        'situation_cad_gettoknow_date_','situation_cad_recovery_date_','situation_cad_romantic_date_',
+        'situation_npc_invite_date','situation_npcinvite_restaurant_date','situation_planned_date'))
     party='party' in name or 'houseparty' in name
     if not (date or party):return
     if not getattr(event,'should_give_rewards',True):return
@@ -252,7 +268,7 @@ def event_result(event):
     if guest.host_sim_id:ids.add(guest.host_sim_id)
     people={sim.sim_info.sim_id:sim.sim_info for sim in event.all_sims_in_situation_gen()
             if sim and sim.sim_info.is_human and sim.sim_info.sim_id in ids}
-    if date and len(people)!=2:return
+    if date and (len(people)!=2 or not all(adult_person(p) for p in people.values())):return
     now=clock()
     token=str(getattr(event,'id',0))+'-'+str(now//60)
     gold=False
@@ -264,6 +280,8 @@ def event_result(event):
         if age_name(person) not in ADULTS:continue
         s=personal(person,now)
         if not s:continue
+        if s.get('lastSocialEvent')==[name,token]:continue
+        s['lastSocialEvent']=[name,token]
         if date:
             peer=next(x for x in people if x!=sid)
             fulfill(person,'date',now,peer)

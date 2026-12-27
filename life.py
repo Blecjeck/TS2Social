@@ -8,9 +8,9 @@ CAREERS={
  'comedy':('comedian','comedy'),
  'science':('scientist','science'), 'culinary':('culinary','chef'),
  'athlete':('athletic','athlete'), 'music':('musician','music'),
- 'games':('techguru','esport','gamer'), 'politics':('politic',),
+ 'games':('techguru','esport','gamer'), 'politics':('politic','careers_adult_activist'),
  'business':('business','management'), 'education':('education','professor'),
- 'law':('career_law','lawyer','judge'), 'medicine':('doctor','medical'),
+ 'law':('career_law','careers_adult_law','lawyer','judge'), 'medicine':('doctor','medical'),
  'military':('military',), 'media':('journalist','socialmedia'),
  'dancecareer':('dancer','ballet'), 'space':('astronaut',), 'spy':('secretagent',)}
 PATHS={
@@ -49,12 +49,38 @@ def eligible_life(info):
                 and not getattr(info,'is_ghost',False)
                 and age_name(info) in ('child','teen','youngadult','adult','elder'))
 
+# These NPCs are managed by pack services. Keep household and progression writes out.
+SPECIAL_TRAITS=set(('trait_grimreaper trait_bonehilda trait_guidry trait_isbutler trait_scarecrow '
+    'trait_holidaytradition_fatherwinter trait_hidden_landlord trait_roommatenpc_standard '
+    'trait_specialnpc_isftueroommate trait_specialnpcs_cryptid trait_specialnpcs_babyariel '
+    'trait_hidden_ep14world_npc_horsetrainer trait_hidden_ep14world_npc_mysteriousrancher').split())
+SPECIAL_PREFIX=('trait_magicsage_', 'trait_hidden_skeleton', 'trait_hidden_professornpc_',
+                'trait_hidden_cottageworld_npc_', 'trait_specialnpcs_ep16specialnpc_')
+
+def pack_reserved(info):
+    if getattr(info,'travel_group_id',0) or getattr(info,'roommate_zone_id',0):return True
+    travel=getattr(info,'is_in_travel_group',False)
+    if callable(travel):travel=travel()
+    if travel:return True
+    jobs=getattr(getattr(info,'career_tracker',None),'careers',{}) or {}
+    if any('_npc_' in label(job) for job in jobs.values()):return True
+    for trait in getattr(info,'get_traits',lambda:())() or ():
+        name=label(trait)
+        if name in SPECIAL_TRAITS or name.startswith(SPECIAL_PREFIX):return True
+        if name.startswith('trait_batuu_') and name.endswith('_identifier'):return True
+    return False
+
 def away(info):
     if not eligible_life(info) or not getattr(info,'household_id',0):return False
     if info.household_id==services.active_household_id():return False
     if info.is_instanced():return False
     ref=getattr(info,'_sim_ref',None)
     if ref is not None and (not callable(ref) or ref() is not None):return False
+    home=getattr(info,'household',None)
+    if not home or getattr(home,'hidden',False) or getattr(home,'is_player_household',False):return False
+    hidden=getattr(services,'hidden_sim_service',lambda:None)()
+    if hidden and hidden.is_hidden(info.sim_id):return False
+    if pack_reserved(info):return False
     work=getattr(getattr(info,'career_tracker',None),'currently_at_work',False)
     return not (work() if callable(work) else work)
 

@@ -86,8 +86,8 @@ def home_busy(h):
     for p in h.sim_info_gen():
         ref=getattr(p,'_sim_ref',None)
         if p.is_instanced() or (ref is not None and (not callable(ref) or ref() is not None)):return True
-        if getattr(p,'is_pregnant',False) or getattr(p,'is_in_travel_group',lambda:False)():return True
-        if getattr(p,'roommate_zone_id',0) or getattr(p,'is_dead',False):return True
+        if getattr(p,'is_pregnant',False) or pack_reserved(p):return True
+        if getattr(p,'is_dead',False):return True
         if services.hidden_sim_service().is_hidden(p.sim_id):return True
         work=getattr(getattr(p,'career_tracker',None),'currently_at_work',False)
         if (work() if callable(work) else work):return True

@@ -169,6 +169,7 @@ exec(open('test_care.txt').read())
 exec(open('test_events.txt').read())
 exec(open('test_relations.txt').read())
 exec(open('test_chemistry.txt',encoding='utf-8').read())
+exec(open('test_dlc.txt').read())
 print('OK')
 open('ts2social.pyc','wb').write(importlib.util.MAGIC_NUMBER+bytes(12)+marshal.dumps(code))
 

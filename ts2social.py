@@ -78,7 +78,8 @@ def read_traits(info):
     raw=list(equipped or ())
     if not raw:
         raw=[t for t in info.get_traits() if not any(x in label(t) for x in
-             ('hidden','ghost','reward','fear_','gender','species','preference','trait_role'))]
+             ('hidden','ghost','reward','fear_','gender','species','preference','trait_role','trait_attraction_','trait_relexpectations_',
+              'trait_notification_','trait_idle_','trait_cas_story_','trait_roommatenpc_'))]
     names=[]
     found=set()
     for t in raw:
@@ -157,13 +158,26 @@ def action_kind(name):
     if any(x in key for x in ('baby','infant','toddler')) and any(x in key for x in
             ('givebath','giveabath','bathe','feed','cuddle','changediaper','puttobed','puttosleep','readtosleep')):
         return 'toddler' if 'toddler' in key else 'baby'
+    # Do not override pack-directed situations, service actions or non-romantic kisses.
+    if any(t in key for t in ('civicpolicyfreelove','battleroyale','interrogationtable','activecareer',
+            'mixersocialmermaidmerfolkkiss','wanttomakeout','woohootransition','holidaytradition',
+            'careerevent','situationgoal','roleinteraction','clubgathering','getawaymodifierrules',
+            'relexpectations','humanoidrobot','roboticsstation','vampiredrink','werewolframpage',
+            'horsecompetition','horsetraining','vetexam','petexam','magicduel')):return 'idle'
+    if any(t in key for t in ('vampiricduel','simandvampireduel','vampireandsimduel','schoolfight',
+                               'pretendtobeslapped','intimatekisstargetedlooping','romanticblanketlooping')):return 'idle'
+    if 'airkisscheekintroduction' in key:return 'greet'
+    if 'woohoo' in key and 'jokeabout' in key:return 'entertain'
+    if 'woohoo' in key and 'criticize' in key:return 'irritate'
+    if any(t in key for t in ('simtopet','socialspets','pettosim')) and ('kiss' in key or 'hug' in key):return 'petcare'
+    if any(t in key for t in ('kissfamily','familykiss','kisscheek','kissoncheek','friendlykiss','kissfriendly')):return 'hug'
+    if 'woohoo' in key and ('transition' in key or 'woohooask' in key):return 'idle'
     if 'askondate' in key or 'askoutondate' in key:return 'askdate'
     if 'tickle' in key:return 'tickle'
     if 'singkaraoke' in key or 'singduet' in key:return 'sing'
     if 'drinkjuice' in key:return 'drink'
     if 'romantic' in key and any(w in key for w in ('firstkiss','kiss','makeout')):return 'kiss'
-    if 'romantic' in key and any(w in key for w in ('flirt','complimentappearance','pickupline','confessattraction')):return 'flirt'
-    if 'familykiss' in key or 'kissfamily' in key:return 'kiss'
+    if ('romance' in key or 'romantic' in key) and any(w in key for w in ('flirt','complimentappearance','pickupline','confessattraction')):return 'flirt'
     if 'holdhands' in key or 'serenade' in key:return 'flirt'
     if 'social' in key and 'poke' in key:return 'fight'
     if any(tag in key for tag in ('keepsecret','confrontsecret','memoryerase','interrogationtable')):return None
@@ -255,11 +269,16 @@ def remember(interaction):
     sid=sim.sim_info.sim_id
     snapshots.pop(sid,None)
     if target:snapshots.pop(target.sim_id,None)
-    guard_effect(observe_interaction,sim.sim_info,target,name,now,interaction)
-    if target and target is not sim.sim_info:
-        result=getattr(interaction,'global_outcome_result',None)
-        outcome=str(getattr(result,'name','')).lower()
-        if result is not False and not any(x in outcome for x in ('fail','reject','cancel')):
+    result=getattr(interaction,'global_outcome_result',None)
+    outcome=str(getattr(result,'name','')).lower()
+    if 'cancel' in outcome or 'cancel' in name:return
+    rejected=any(t in name or t in outcome for t in ('reject','decline'))
+    if not rejected and (result is False or 'fail' in outcome or 'failed' in name):return
+    if rejected:
+        if 'reject' not in name and 'decline' not in name:name+='_rejected'
+    else:
+        guard_effect(observe_interaction,sim.sim_info,target,name,now,interaction)
+        if target and target is not sim.sim_info:
             guard_effect(witness_romance,sim.sim_info,target,k,name,now)
     guard_effect(social_result,sim.sim_info,target,k,name,now)
     try:lived_event(sim.sim_info,target,k,name,now)
@@ -416,7 +435,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.14 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.14.1 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))

@@ -1,0 +1,100 @@
+# Pack compatibility regressions, including a base-game control for each group.
+minute+=DAY
+q=make_info(96001)
+r=make_info(96002)
+q.household.hidden=False
+q.household.is_player_household=False
+q.household.id=q.household_id
+assert away(q)
+for attr in ('hidden','is_player_household'):
+    setattr(q.household,attr,True)
+    assert not away(q)
+    setattr(q.household,attr,False)
+for attr in ('roommate_zone_id','travel_group_id','is_in_travel_group'):
+    setattr(q,attr,(lambda:True) if attr=='is_in_travel_group' else 42)
+    assert not away(q) and not care_allowed(q)
+    delattr(q,attr)
+for t in ('trait_MagicSage_Practical','trait_IsButler','trait_Scarecrow','trait_Hidden_Landlord',
+          'trait_hidden_professorNPC_course_arts_A','trait_Hidden_CottageWorld_NPC_Mayor',
+          'trait_Batuu_NPC_Identifier','trait_HolidayTradition_FatherWinter','trait_RoommateNPC_Standard'):
+    q.get_traits=lambda:[obj(t)]
+    assert not away(q) and not family_ready(q) and not care_allowed(q),t
+    apply_progress(q,dict(activity='paint',met=0),minute)
+assert q.household.funds.money==1000
+for t in ('trait_HolidayTradition_FatherWinterBaby','trait_OccultMermaid','trait_CatLover'):
+    q.get_traits=lambda:[obj(t)]
+    assert away(q) and care_allowed(q)
+q.get_traits=lambda:[obj('trait_attraction_characteristics_ambitious_turnoff'),obj('trait_notification_jealous')]
+assert read_traits(q)==([],set())
+q.career_tracker.careers={1:obj('career_adult_npc_highschool_active_teacher')()}
+assert not away(q)
+q.career_tracker.careers={}
+q.get_traits=lambda:[obj('trait_CatLover')]
+assert 'petlover' in taste_profile(q,minute)['features']
+for jobname in ('career_adult_active_actorcareer','career_active_detective','career_adult_active_doctor',
+                'career_adult_active_scientist','careers_adult_active_reaper','careers_adult_interiordecorator',
+                'careers_adult_freelancer_agency_paranormalinvestigator'):
+    job=type(jobname,(Course,),{})()
+    q.career_tracker.careers={1:job}
+    assert paid_job(q) is None
+    job_day(q,dict(activity='paint'),(minute//DAY+1)*DAY+600)
+    assert q.household.funds.money==1000 and job.user_level==1
+for name,goal in (('careers_adult_law','law'),('careers_adult_activist','politics')):
+    q.career_tracker.careers={1:type(name,(Course,),{})()}
+    assert [k for k,job in career_paths(q)]==[goal]
+job=Course()
+q.career_tracker.careers={1:job}
+assert paid_job(q) is job
+job.get_current_gigs=lambda:[1]
+assert paid_job(q) is None
+job.get_current_gigs=lambda:[]
+job.active_assignments=(1,)
+assert paid_job(q) is None
+job.active_assignments=()
+assert paid_job(q) is job
+q.career_tracker.careers={}
+for name in ('mixer_social_targeted_romance_civicpolicy_freelove_t_kissneck',
+             'mixer_social_fight_targeted_surpriseholiday_battleroyale','mixer_social_mermaid_merfolkkiss_targeted_alwayson',
+             'mixer_social_woohoo_targeted_romance_transition','mixer_social_fight_highschool_active_schoolfight',
+             'mixer_social_vampiricduel_targeted_mean_vampiretovampire','mixer_social_insultworkethic_targeted_mean_alwayson_activecareer'):
+    assert action_kind(name)=='idle',name
+assert action_kind('mixer_social_firstkiss_targeted_romance_stc_romanticblanket')=='kiss'
+assert action_kind('mixer_social_kisscheek_targeted_friendly_middlescore_child')=='hug'
+assert action_kind('socials_pets_t_simtopet_kiss_largepet')=='petcare'
+assert action_kind('mixer_social_airkisscheekintroduction')=='greet'
+for name in ('mixer_socials_jokeaboutrocketwoohoo_targeted_funny_alwayson_stc_logicfestival',
+             'mixer_social_criticizewoohootechniques_targeted_mean_middlescore',
+             'mixer_social_relexpectations_asktochangeoutlook_woohooexclusivity',
+             'mixer_social_sexualorientation_endwoohoopartners','mixer_social_woohoo_targeted_romance_transition'):
+    assert not romance_category(name,action_kind(name)),name
+    observe_interaction(q,r,name,minute)
+assert not personal(q,minute).get('partners')
+remember(N(sim=N(sim_info=q),target=N(sim_info=r),affordance=obj('bed_woohoo'),global_outcome_result=False))
+assert not personal(q,minute).get('partners')
+observe_interaction(q,r,'bed_woohoo',minute)
+assert actual_progress(q,'partners')==(1,20)
+def pack_date(name,i):
+    e=type(name,(Situation,),{})()
+    e.id=i
+    e.guest_list=N(host_sim_id=q.sim_id,get_invited_sim_ids=lambda:[r.sim_id])
+    e.all_sims_in_situation_gen=lambda:[N(sim_info=q),N(sim_info=r)]
+    e.get_level=lambda:3
+    e.get_level_data=lambda n:N(medal=3)
+    e.run_situation_ended_events()
+    e.run_situation_ended_events()
+for i,kind in enumerate(('blinddate','gettoknow','romantic','recovery')):
+    pack_date('situation_cad_'+kind+'_date_adult',i)
+pack_date('situation_cad_hangout',5)
+pack_date('situation_toddler_playdate',6)
+assert actual_progress(q,'dreamdates')==(4,50)
+assert actual_progress(q,'firstdates')==(1,50)
+count=len(book.family['triangles'])
+for effect in list(FREE_LOVE)+['buff_jealousy_compersion']:
+    spouse.get_sim_instance=lambda:N(can_see=lambda other:True,buff_component=[obj(effect)])
+    reaction(spouse,hero,one,'physical',minute,True)
+    assert len(book.family['triangles'])==count
+spouse.get_sim_instance=lambda:N(can_see=lambda other:True,buff_component=[])
+reaction(spouse,hero,one,'physical',minute,True)
+assert len(book.family['triangles'])==count+1
+assert stats['errors']==0,last_error
+print('DLC role, travel, gig, career, free love, pet, social outcome and date checks OK')

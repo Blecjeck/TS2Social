@@ -9,7 +9,23 @@ TASTES=dict(neat='аккуратность',active='активность',outgoi
 TASTE_MAP={'characteristics_clean':'neat','characteristics_messy':'messy','characteristics_highenergy':'active',
  'characteristics_ambitious':'ambitious','characteristics_cerebral':'genius','characteristics_homebody':'homebody',
  'activities_wealthy':'wealthy','activities_highlyskilled':'skilled','skillarchetypes_cooking':'cooking',
- 'skillarchetypes_performer':'music','skillarchetypes_athletic':'fitness','skillarchetypes_academic':'genius'}
+ 'skillarchetypes_performer':'music','skillarchetypes_academic':'genius',
+ 'skillarchetypes_drinkmaking':'mixology','skillarchetypes_engineering':'engineering',
+ 'skillarchetypes_interpersonal':'charisma','skillarchetypes_nature':'nature','skillarchetypes_senseofhumor':'comedy',
+ 'characteristics_familymotivated':'familyoriented','characteristics_funny':'playful',
+ 'characteristics_romanceenthusiast':'romantic','characteristics_pessimistic':'gloomy',
+ 'characteristics_optimistic':'cheerful','characteristics_petenthusiast':'petlover',
+ 'characteristics_natureenthusiast':'lovesoutdoors','activities_taken':'taken'}
+CAS_TITLES=dict(TASTES,mixology='миксология',engineering='инженерия',charisma='обаяние',
+    nature='природа',comedy='комедия',gloomy='пессимизм',cheerful='оптимизм',
+    petlover='любовь к питомцам',lovesoutdoors='любовь к природе',taken='в отношениях')
+FREE_LOVE={'buff_civicpolicy_npcautonomy_freelove','buff_civicpolicy_playertracking_freelove',
+           'buff_getaway_hidden_modifierrules_freelove'}
+
+def romance_buffs(info):
+    sim=getattr(info,'get_sim_instance',lambda:None)()
+    return {label(buff) for buff in getattr(sim,'buff_component',()) or ()}
+
 BOUNDARIES={'emotional':'флирт','physical':'поцелуй','woohoo':'вуху'}
 ROMANCE_LOG={'choice':'Выбор между поклонниками','rival':'Соперничество','betrayal':'Нарушение границ'}
 STORY_NAMES.update(rival='соперничество',choice='романтический выбор')
@@ -26,7 +42,9 @@ def romance_category(name,k):
     if any(tag in key for tag in ('familykiss','kissfamily','friendly','reject','decline','fail','cancel',
             'toddler','kisscheek','kissoncheek','petkiss','askabout','discuss','gossip','fantasy','talkabout','reaction','idle')):return
     if any(tag in key for tag in ('flirtyintroductionreaction','flirtyemotion','unflirty','kissandmakeup','kissbaby','kissinfant','kisspet','kisscat','kissdog','kisshandfriendly','watchwoohoo','caughtcheating','jealousy')):return
+    if any(tag in key for tag in ('civicpolicyfreelove','merfolkkiss','wanttomakeout','relexpectations')):return
     if 'woohoo' in key or 'tryforbaby' in key:
+        if any(tag in key for tag in ('transition','joke','criticize','rumor','talk','partner','technique','about','mischief','funny')):return
         if not any(x in key for x in ('ask','propose','invite','attempt','want','prefer','interest')):return 'woohoo'
         return
     if 'blowakiss' in key or k=='askdate':return 'emotional'
@@ -40,6 +58,8 @@ def taste_profile(info,now):
     raw={label(t) for t in info.get_traits()}
     names,traits=read_traits(info)
     features=set(names)|traits
+    if features & {'doglover','catlover','animalenthusiast','horselover'}:features.add('petlover')
+    if getattr(info,'spouse_sim_id',None) or getattr(info,'fiance_sim_id',None) or steady_ids(info):features.add('taken')
     if 'sloppy' in traits:features.add('messy')
     if 'shy' in traits or 'lazy' in traits:features.add('homebody')
     if getattr(getattr(info.household,'funds',None),'money',0)>=50000:features.add('wealthy')
@@ -52,7 +72,10 @@ def taste_profile(info,now):
         if level<5:continue
         key=label(stat)
         for token,tag in (('fitness','fitness'),('cooking','cooking'),('logic','genius'),('piano','music'),
-                          ('guitar','music'),('violin','music'),('painting','creative'),('writing','creative')):
+                          ('guitar','music'),('violin','music'),('painting','creative'),('writing','creative'),
+                          ('bartending','mixology'),('mixology','mixology'),('robotics','engineering'),
+                          ('handiness','engineering'),('charisma','charisma'),('gardening','nature'),
+                          ('fishing','nature'),('comedy','comedy')):
             if token in key:features.add(tag)
     needs=read_motives(info)
     if needs.get('hygiene',0)>60:features.add('fresh')
@@ -129,6 +152,7 @@ def exclusive(observer,category,now):
 
 def romance_weight(a,b,now,category):
     if not category or not adult_person(a) or not adult_person(b):return 1
+    if FREE_LOVE & (romance_buffs(a)|romance_buffs(b)):return 1
     if not compatible(a,b) or (category=='woohoo' and not compatible(a,b,True)):return 0.5
     ab,ba,mutual=chemistry(a,b,now)
     if bolts(mutual)<0:return 0.5
@@ -157,6 +181,8 @@ def witnessed(observer,a,b):
 def reaction(observer,partner,rival,category,now,committed):
     if not eligible_life(observer) or not adult_person(observer) or observer.sim_id in (partner.sim_id,rival.sim_id):return
     if not witnessed(observer,partner,rival):return
+    buffs=romance_buffs(observer)
+    if 'buff_jealousy_compersion' in buffs or FREE_LOVE & (buffs|romance_buffs(partner)|romance_buffs(rival)):return
     setting=exclusive(observer,category,now)
     if setting is False or (committed and setting is None):return
     if 'trait_player' in taste_profile(partner,now)['raw']:return
@@ -213,7 +239,7 @@ def report_chemistry(out,first,second):
     for p in ([a]+peers if second else [a]):
         x=taste_profile(p,now)
         signs={True:'+',False:'−',None:'?'}
-        tastes=[signs[v>0]+TASTES[k] for k,v in x['prefs'].items()]
+        tastes=[signs[v>0]+CAS_TITLES[k] for k,v in x['prefs'].items()]
         out('{} | {} | {}'.format(display_name(p),ZODIAC[x['sign']],('CAS ' if x['native'] else '')+', '.join(tastes)))
         if x['native']:
             out('CAS — '+', '.join(n[17:] for n in sorted(x['raw']) if n.startswith('trait_attraction_') and n.endswith(('_turnon','_turnoff'))))
