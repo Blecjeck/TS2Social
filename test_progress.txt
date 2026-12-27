@@ -1,0 +1,144 @@
+sys.modules['protocolbuffers']=N(Consts_pb2=N(TELEMETRY_MONEY_CAREER=33))
+sys.modules['careers.career_enums']=N(CareerCategory=N(Work=5))
+sys.modules['sims4.resources']=N(Types=N(STATISTIC=6))
+class Wallet:
+    money=100
+    def add(self,amount,reason,sim,count_as_earnings):
+        assert reason==33 and count_as_earnings
+        self.money+=amount
+class Course:
+    career_category=5
+    guid64=1111
+    level=0
+    user_level=1
+    current_track_tuning=N(career_levels=range(10),branches=[])
+    def get_hourly_pay(self):return 22
+    def can_change_level(self):return True
+    def promote(self,levels_to_promote,allow_branch_popup_for_npc):
+        assert levels_to_promote==1 and not allow_branch_popup_for_npc
+        self.level+=1
+        self.user_level+=1
+class Skill:
+    value=0
+    max_value=500
+    is_skill=True
+    def get_value(self):return self.value
+    def add_value(self,amt):self.value+=amt
+logic=type('statistic_Skill_AdultMajor_Logic',(Skill,),{})
+social=type('statistic_Skill_AdultMajor_Charisma',(Skill,),{})
+services.get_instance_manager=lambda t:N(types={1:logic,2:social})
+a,b=peers[:2]
+skills={logic:logic(),social:social()}
+a.get_statistic=lambda kind,add:skills[kind]
+wallet=Wallet()
+a.household.funds=wallet
+course=Course()
+a.career_tracker.careers={1:course}
+rel={b.sim_id:10}
+a.relationship_tracker.get_relationship_score=lambda sid:rel.get(sid,0)
+def add_rel(sid,delta):rel[sid]=rel.get(sid,0)+delta
+a.relationship_tracker.add_relationship_score=add_rel
+s=personal(a,minute)
+s.update(activity='chess',met=0)
+minute=minute//1440*1440+1440+600
+for i in range(5):
+    apply_progress(a,s,minute)
+    apply_progress(a,s,minute)
+    assert course.user_level==1+(i==4)
+    assert wallet.money==100+(i+1)*44
+    minute+=1440
+assert skills[logic].value==90
+assert effects_count['promotions']==1
+s.update(activity='talk',met=b.sim_id)
+apply_progress(a,s,minute)
+apply_progress(a,s,minute+360)
+assert rel[b.sim_id]==12 and skills[social].value==36 and wallet.money==364
+b.is_instanced=lambda:True
+apply_progress(a,s,minute+1440)
+assert rel[b.sim_id]==12
+b.is_instanced=lambda:False
+s['activity']='greet'
+rel.clear()
+apply_progress(a,s,minute+2880)
+assert rel[b.sim_id]==4 and effects_count['newContacts']==1
+record=effects_count.copy()
+for i in (local,player,hidden,worker,dead,young):
+    apply_progress(i,s,minute+4320)
+cmds['ts2social.effects']()
+apply_progress(a,s,minute+4320)
+assert effects_count==record and not changes_enabled
+cmds['ts2social.effects']()
+assert changes_enabled
+minute+=5760
+a.spouse_sim_id=b.sim_id
+s.update(goal='anniversary')
+observe_milestones(a,s,minute)
+s['stamp']=minute+14400
+assert actual_progress(a,'anniversary')==(10,10)
+s['stamp']=minute
+a.spouse_sim_id=0
+assert actual_progress(a,'anniversary')==(0,10)
+a.genealogy=N(get_children_sim_ids_gen=lambda:[b.sim_id])
+b.degree_tracker=N(previous_majors=[1])
+assert actual_progress(a,'graduates')==(1,3)
+services.business_service=lambda:N(get_business_managers_for_household=lambda h:{1:N(get_star_rating=lambda:5),2:N(get_star_rating=lambda:3)})
+assert actual_progress(a,'businesses')==(1,5)
+pet=N(is_pet=True,sim_id=98765,age=N(name='CHILD'),get_traits=lambda:[obj('trait_Pets_TrainingCommand_'+str(i)) for i in range(5)])
+a.household.sim_info_gen=lambda:[pet]
+s['goal']='raisedpets'
+observe_milestones(a,s,minute)
+pet.age=N(name='ADULT')
+observe_milestones(a,s,minute+1)
+assert actual_progress(a,'raisedpets')==(1,20)
+s['goal']='petcareers'
+observe_milestones(a,s,minute)
+assert actual_progress(a,'petcareers')==(1,6)
+for i in range(2):
+    observe_interaction(a,b,'bed_woohoo',minute)
+    observe_interaction(a,None,'eat_food',minute,N(target=N(crafting_process=N(recipe=obj('recipe_GrilledCheese')))))
+assert actual_progress(a,'partners')==(1,20) and actual_progress(a,'cheese')==(1,200)
+for name in ('situation_Date','situation_HouseParty'):
+    e=type(name,(Situation,),{})()
+    e.guest_list=N(host_sim_id=b.sim_id,get_invited_sim_ids=lambda:[a.sim_id])
+    e.all_sims_in_situation_gen=lambda:[N(sim_info=a),N(sim_info=b)]
+    e.get_level=lambda:3
+    e.get_level_data=lambda n:N(medal=n)
+    assert e.run_situation_ended_events()==18
+    e.run_situation_ended_events()
+assert actual_progress(a,'firstdates')==(1,50)
+assert actual_progress(a,'dreamdates')==(1,50)
+assert actual_progress(a,'partyguest')==(1,10)
+assert effects_count['failures']==0 and stats['errors']==0,last_error
+print('Native adapter simulation / 10 new goal checks OK',effects_count)
+assert (a.sim_id,b.sim_id) in book.rows
+# Verify real callback chain from an alarm down to off-lot mutations.
+from_types={}
+for short in set(SKILLS.values()):
+    t=type('statistic_Skill_AdultMajor_'+short,(Skill,),{})
+    from_types[short]=t
+services.get_instance_manager=lambda t:N(types=from_types)
+skill_cache.clear()
+for i in peers:
+    i.skills={}
+    i.get_statistic=lambda kind,add,i=i:i.skills.setdefault(kind,kind())
+    i.household.funds=Wallet()
+    i.relationship_tracker.add_relationship_score=add_rel
+    i.relationship_tracker.get_relationship_score=lambda sid:rel.get(sid,30)
+manager.instanced_sims_gen=lambda:[N(sim_info=local),N(sim_info=b)]
+cmds['ts2social.goal'](str(b.sim_id),'dreamdates')
+assert book.lives[str(b.sim_id)]['goal']=='dreamdates'
+cmds['ts2social.goal'](str(local.sim_id),'cheese')
+assert book.lives[str(local.sim_id)]['goal']=='skills'
+old=effects_count.copy()
+for hour in range(24):
+    minute+=60
+    alarm_handle.fn(alarm_handle)
+    snapshot_effects=effects_count.copy()
+    alarm_handle.fn(alarm_handle)
+    assert snapshot_effects==effects_count
+assert effects_count['skill']>old['skill'] and effects_count['friendship']>old['friendship']
+assert effects_count['simoleons']>old['simoleons']
+assert effects_count['failures']==0 and stats['errors']==0,last_error
+service.cb()
+assert book.status=='saved'
+print('24h scheduled changes and manual goal OK',effects_count)

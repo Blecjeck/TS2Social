@@ -1,0 +1,132 @@
+# Family transitions, native track, relationship bits and pregnancy callback.
+class GlobalBits:
+    STEADY_RELATIONSHIP_BIT='steady'
+    MARRIAGE_RELATIONSHIP_BIT='marriage'
+    ENGAGEMENT_RELATIONSHIP_BIT='engagement'
+sys.modules['relationships.global_relationship_tuning']=N(RelationshipGlobalTuning=GlobalBits)
+sys.modules['sims.global_gender_preference_tuning']=N(GenderPreferenceType=N(ROMANTIC='R',WOOHOO='W'))
+sys.modules['sims4.resources'].Types.RELATIONSHIP_BIT=7
+romantic_track=obj('LTR_Romance_Main')
+divorce_bit=obj('romantic-Divorced')
+broken=obj('romantic-Broken_Up')
+services.get_instance_manager=lambda t:N(types={1:romantic_track,2:divorce_bit,3:broken})
+book.family={}
+book.rows={}
+a=make_info(10001)
+b=make_info(10002)
+pair=(a,b)
+rstate={'friend':82,'love':0}
+bits=set()
+def add_bit(sid,bit):
+    bits.add(bit)
+    if bit=='marriage':a.spouse_sim_id,b.spouse_sim_id=b.sim_id,a.sim_id
+    if bit=='steady':a.steady_sim_ids,b.steady_sim_ids=[b.sim_id],[a.sim_id]
+def remove_bit(sid,bit):
+    bits.remove(bit)
+    if bit=='marriage':a.spouse_sim_id=b.spouse_sim_id=None
+def add_score(sid,amount,track):
+    assert track is romantic_track
+    rstate['love']+=amount
+for x in pair:
+    x.household=N(hidden=False,home_zone_id=8,free_slot_count=3)
+    x.gender=x.sim_id%2
+    x.fiance_sim_id=x.spouse_sim_id=None
+    x.is_pregnant=False
+    x.steady_sim_ids=[]
+    x.update_steady_sim_ids=lambda sid,add,x=x:x.steady_sim_ids.remove(sid)
+    x.get_attracted_genders=lambda kind:{0,1}
+    x.incest_prevention_test=lambda peer:True
+    x.relationship_tracker=N(get_target_sim_infos=lambda:pair,
+        get_all_bits=lambda i:bits,add_relationship_bit=add_bit,remove_relationship_bit=remove_bit,
+        get_relationship_score=lambda i,t=None:rstate['love' if t else 'friend'],
+        add_relationship_score=add_score)
+a.get_traits=lambda:[obj('trait_GenderOptions_Pregnancy_CanBeImpregnated')]
+b.get_traits=lambda:[obj('trait_GenderOptions_Pregnancy_CanImpregnate')]
+a.pregnancy_tracker=N(is_pregnancy_supported=True,start_pregnancy=lambda x,y:setattr(x,'is_pregnant',True))
+for attr,bad in [('age',N(name='TEEN')),('is_npc',False),('is_instanced',lambda:True),
+                 ('incest_prevention_test',lambda x:False),('get_attracted_genders',lambda t:set()),
+                 ('spouse_sim_id',555),('steady_sim_ids',[555]),('household_id',999)]:
+    old=getattr(b,attr)
+    setattr(b,attr,bad)
+    assert not (available_pair(a,b) and compatible(a,b)),attr
+    setattr(b,attr,old)
+cmds['ts2social.familytoggle']()
+family_turn(a,minute)
+assert family_stats['checked']==0
+cmds['ts2social.familytoggle']()
+for day in range(50):
+    minute+=DAY
+    family_turn(a,minute)
+    counted=family_stats.copy()
+    family_turn(b,minute)
+    assert counted==family_stats
+    if 'marriage' in bits:break
+assert family_stats['romance'] and family_stats['steady']==1 and family_stats['dates']>0,family_stats
+assert a.spouse_sim_id==b.sim_id and b.spouse_sim_id==a.sim_id and not a.steady_sim_ids
+a.household.free_slot_count=0
+try_child(a,b,minute)
+assert not a.is_pregnant
+a.household.free_slot_count=3
+for day in range(60):
+    minute+=DAY
+    family_turn(a,minute)
+    if a.is_pregnant:break
+assert family_stats['pregnancies']==1 and a.is_pregnant,family_stats
+rstate['friend']=-65
+for day in range(5):
+    minute+=DAY
+    family_turn(b,minute)
+assert not family_stats['divorces']
+a.is_pregnant=False
+a.genealogy.get_children_sim_ids_gen=lambda:[777]
+b.genealogy.get_children_sim_ids_gen=lambda:[777]
+rstate['friend']=72
+minute+=DAY
+family_turn(a,minute)
+assert family_stats['births']==1
+rstate['friend']=-55
+for day in range(30):
+    minute+=DAY
+    family_turn(a,minute)
+    if day<3:assert not family_stats['divorces']
+    if family_stats['divorces']:break
+assert family_stats['divorces']==1 and not a.spouse_sim_id and divorce_bit in bits
+service.cb()
+assert book.status=='saved'
+news=list(book.family['news'])
+z=object()
+new_manager=Population()
+new_manager.get=manager.get
+manager=new_manager
+clock()
+assert book.family['news']==news
+cmds['ts2social.family']()
+assert stats['errors']==0,last_error
+print('Family lifecycle, consent settings, household exclusions and journal OK',family_stats)
+# No turn may create a second simultaneous partner, ignore the switches or
+# start pregnancy when the household cannot accommodate a child.
+assert book.family['news']==news
+assert 'divorces' in [row[1] for row in news]
+a.spouse_sim_id,b.spouse_sim_id=b.sim_id,a.sim_id
+previous=family_stats['pregnancies']
+minute+=40*DAY
+for attr,old,bad in [('age',a.age,N(name='ELDER')),('get_traits',a.get_traits,lambda:[]),
+                     ('get_attracted_genders',a.get_attracted_genders,lambda k:{0,1} if k=='R' else set())]:
+    setattr(a,attr,bad)
+    try_child(a,b,minute)
+    assert family_stats['pregnancies']==previous and not a.is_pregnant
+    setattr(a,attr,old)
+changes_enabled=False
+checked=family_stats['checked']
+family_turn(a,minute)
+assert family_stats['checked']==checked
+changes_enabled=True
+a.spouse_sim_id=b.spouse_sim_id=None
+a.steady_sim_ids=[777]
+assert not available_pair(a,b)
+a.steady_sim_ids=[]
+bits.clear()
+assert set_relationship(a,b,'steady')
+assert set_relationship(a,b,'breakups') and broken in bits and not a.steady_sim_ids
+assert stats['errors']==0,last_error
+print('Exclusivity, breakup, disabled effects, fertility and age restrictions OK')

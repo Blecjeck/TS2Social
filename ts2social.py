@@ -1,0 +1,532 @@
+# Mapping and locally generated data are inserted at build time.
+CURVES = None
+TUNING = None
+from functools import lru_cache
+import services
+import sims4.commands as commands
+from autonomy.autonomy_modes import _MixerAutonomy, FullAutonomy
+from interactions.base.interaction import Interaction
+
+stats = dict(full=0, mixer=0, changes=0, memories=0, sentiments=0, pets=0, jobs=0, needs=0, goals=0, errors=0)
+trace = dict(primaryCalls=0,mixerCalls=0,completed=0,empty=0,household=0,special=0,nonpositive=0,unknown=0,matched=0,profiles=0)
+examples = {}
+trace.update(ignored=0,grudges=0,jealousy=0,initiatives=0)
+enabled = True
+previewing = False
+last_error = ''
+history = {}
+snapshots = {}
+zone = None
+PERSONALITY = {
+    'nice': ('good','kind','compassionate','generous'),
+    'mean': ('mean','evil','hotheaded'),
+    'neat': ('neat','perfectionist'),
+    'sloppy': ('slob','messy'),
+    'active': ('active','highenergy','energetic'),
+    'lazy': ('lazy','couchpotato'),
+    'outgoing': ('outgoing','insider','sociallygifted'),
+    'shy': ('loner','sociallyawkward','shy'),
+    'playful': ('goofball','childish','playful'),
+    'serious': ('genius','bookworm','ambitious')}
+TRAITS = ('','nice','mean','active','lazy','','','playful','serious','outgoing','shy','neat','sloppy')
+SLOTS = {5:'energy',7:'hunger',8:'hygiene',9:'bladder',14:'social',15:'fun'}
+ESSENTIAL = {'eat':'hunger','bladder':'bladder','sleep':'energy','nap':'energy',
+             'shower':'hygiene','bath':'hygiene','teeth':'hygiene','coffee':'energy'}
+SOCIAL = set(CURVES) | {'apology','comfort','greet','gift','prank','jealous','invite'}
+HOSTILE = {'fight','irritate','prank'}
+FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
+# MEMORY_CODE
+# LIFE_CODE
+# PROGRESS_CODE
+# FAMILY_CODE
+EXTRA_TRAITS={
+    'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
+    'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
+    'neat':'proper squeamish',
+    'sloppy':'glutton slob messy',
+    'active':'lovesoutdoors adventurous danceMachine gymrat overachiever',
+    'lazy':'couchpotato laidback',
+    'outgoing':'bro selfassured romantic insider gregarious partyanimal lovesocializing',
+    'shy':'unflirty gloomy paranoid sociallyawkward loner',
+    'playful':'creative musiclover geek erratic insane childish clumsy cringeworthy',
+    'serious':'artlover foodie materialistic skeptical practiceMakesPerfect perfectionist macabre'}
+TRAIT_MAP={word:k for k,words in PERSONALITY.items() for word in words}
+for axis,words in EXTRA_TRAITS.items():
+    for word in words.lower().split():TRAIT_MAP.setdefault(word,axis)
+DIRECT={
+    'jealous':{'jealous':1.17},'romantic':{'flirt':1.14,'kiss':1.10},
+    'unflirty':{'flirt':0.78},'familyoriented':{'baby':1.2,'toddler':1.2},
+    'loyal':{'apology':1.15,'comfort':1.1},'foodie':{'cook':1.16},
+    'geek':{'game':1.16,'chess':1.1},'creative':{'paint':1.17,'write':1.17},
+    'musiclover':{'piano':1.18,'violin':1.18,'guitar':1.18,'dance':1.12},
+    'artlover':{'paint':1.18},'bookworm':{'read':1.18},'glutton':{'eat':1.08},
+    'materialistic':{'gift':1.1},'catlover':{'petcare':1.2},'doglover':{'petcare':1.2},
+    'outgoing':{'invite':1.15},'selfassured':{'greet':1.12},
+    'clumsy':{'repair':0.94},'vegetarian':{'cook':1.08},
+    'kleptomaniac':{'prank':1.06},'noncommittal':{'flirt':1.06},
+    'cheerful':{'comfort':1.14},'lovesoutdoors':{'garden':1.16,'fish':1.16}}
+def read_traits(info):
+    tracker=getattr(info,'trait_tracker',None)
+    equipped=getattr(tracker,'personality_traits',())
+    if callable(equipped):equipped=equipped()
+    raw=list(equipped or ())
+    if not raw:
+        raw=[t for t in info.get_traits() if not any(x in label(t) for x in
+             ('hidden','ghost','reward','fear_','gender','species','preference','trait_role'))]
+    names=[]
+    found=set()
+    for t in raw:
+        name=label(t)
+        key=normalize(name.split('trait_')[-1])
+        names.append(key)
+        candidates=[key,normalize(name).replace('trait','')]
+        if equipped:
+            candidates.extend(normalize(x) for x in name.split('_'))
+        for word in candidates:
+            if word in DIRECT:found.add(word)
+            if word in TRAIT_MAP:
+                found.add(TRAIT_MAP[word])
+                break
+    return names,found
+ASPIRATIONS={
+    'grilledcheese':('grilledcheese',),
+    'family':('family','parent','domestic'),
+    'romance':('romance','love','soulmate','alluring'),
+    'knowledge':('knowledge','academic','renaissance','quicklearner'),
+    'popularity':('popularity','friend','gregarious'),
+    'fortune':('fortune','wealth','business','rich'),
+    'pleasureseeker':('pleasure','party','fun','playful','goofball'),
+    'growup':('child','growup')}
+def profile(info,names):
+    age=normalize(str(getattr(getattr(info,'age',None),'name','')))
+    if age=='youngadult':age='adult'
+    aspiration=getattr(info,'primary_aspiration',None)
+    track=normalize(label(aspiration)) if aspiration else ''
+    category=''
+    for source in (track,' '.join(names)):
+        category=next((name for name,keys in ASPIRATIONS.items()
+                       if any(key in source for key in keys)), '')
+        if category:break
+    if not category and age=='child':category='growup'
+    rows=TUNING['profiles']
+    return rows.get('age_'+age,{}),rows.get('aspiration_'+category,{})
+
+def eligible(score,action):
+    if type(score) not in (int,float):
+        trace['special']+=1
+        examples['special']=type(score).__name__
+        return None
+    if score<=0:
+        trace['nonpositive']+=1
+        return None
+    name=label(action)
+    kind=action_kind(name)
+    if kind=='idle':
+        trace['ignored']+=1
+        return None
+    if not kind:
+        trace['unknown']+=1
+        examples['unmatched']=name[:72]
+    else:trace['matched']+=1
+    return kind
+
+def changed(kind,mult):
+    stats['changes']+=1
+    examples['lastChange']='{} x{:.3f}'.format(kind,mult)
+def error(e):
+    global last_error
+    stats['errors'] += 1
+    last_error = type(e).__name__ + ':' + str(e)[:90]
+
+@lru_cache(maxsize=4096)
+def action_kind(name):
+    key = normalize(name)
+    if any(x in key for x in ('debug','cheatcommand','death','emergency','rabbithole','cancelinteraction','leavenow','gohome','situationexit','emotionidle','traitidle','autonomousidle','routefailure','standidle')):
+        return 'idle'
+    if 'social' in key or 'sim_' in name:
+        for kind,words in (
+          ('apology',('apolog','askforforgiveness','makespeace')),
+          ('jealous',('accuseofcheating','confrontaboutcheating','jealousreaction')),
+          ('comfort',('talkitout','cheerup','consolesim','encourage')),
+          ('greet',('introduction','introduceself','greeting')),
+          ('invite',('inviteover','invitetohangout','asktojoin','callover','inviteinside')),
+          ('irritate',('insult','yellat','argue','mock','taunt','belittle','ridicule','spreadmeangossip')),
+          ('appreciate',('thank','compliment','admire','praise')),
+          ('memory',('reminisce','shareamemory','sharememory','recallmemory')),
+          ('entertain',('joke','funnystory','makefunnyface','tellfunny')),
+          ('talk',('gossip','smalltalk','chat','discuss','gettoknow','deepconversation','askabout','brightenday','debate','tellstory','shareideas','complainabout','enthuseabout','supersocial'))):
+            if any(w in key for w in words):return kind
+        if 'jealoustrait' in key:return 'talk'
+    if 'computer' in key and 'browse' in key:return 'game'
+    if 'videoconsole' in key:return 'game'
+    if 'getleftovers' in key or 'quickmeal' in key:return 'eat'
+    if 'washhands' in key:return 'hygiene'
+    if 'washdishes' in key or 'clearplates' in key:return 'clean'
+    if 'eat' in name.lower().split('_') and 'feed' not in key: return 'eat'
+    if 'nap' in name.lower().split('_'): return 'nap'
+    kind=classify(name)
+    if not kind and 'mixersocial' in key:
+        if '_friendly_' in name:return 'talk'
+        if '_funny_' in name:return 'entertain'
+    return kind
+
+def label(obj):
+    return getattr(obj,'__name__',type(obj).__name__).lower()
+
+def clock():
+    global zone
+    current = services.current_zone()
+    if current is not zone:
+        history.clear()
+        snapshots.clear()
+        zone = current
+        bind_memory(int(services.time_service().sim_now.absolute_minutes()))
+        if getattr(current,'is_zone_running',False):
+            try:schedule()
+            except Exception as exc:error(exc)
+    return int(services.time_service().sim_now.absolute_minutes())
+
+def snapshot(sim,now):
+    info=sim.sim_info
+    sid=info.sim_id
+    hit=snapshots.get(sid)
+    if hit and hit[0]==now: return hit[1]
+    names,traits=read_traits(info)
+    values={}
+    tracker=getattr(info,'commodity_tracker',None)
+    if tracker is not None:
+        for stat in tracker:
+            if stat is None: continue
+            key=label(stat)
+            if 'motive' not in key: continue
+            for need in SLOTS.values():
+                if key.endswith('_'+need) or key.endswith('_'+need+'_pet'):
+                    values[need]=stat.get_value()
+    component=getattr(sim,'autonomy_component',None)
+    roles=getattr(component,'active_roles',())
+    if callable(roles): roles=roles()
+    jobs=' '.join(label(r) for r in roles or ())
+    buffs=[label(b) for b in getattr(sim,'buff_component',()) or ()]
+    jobs+=' '+' '.join(n for n in buffs if 'role' in n)
+    jealous=any(any(tag in b for tag in ('jealousy_caughtcheating','jealousy_cheatingdiscovered','jealousy_flirtyspouse','jealousy_trueenemy')) for b in buffs)
+    state=(traits,values,jobs,jealous,{},profile(info,names))
+    if len(snapshots)>512:snapshots.clear()
+    snapshots[sid]=(now,state)
+    return state
+
+def remember(interaction):
+    sim=interaction.sim
+    if sim is None:return
+    name=label(interaction.affordance)
+    k=action_kind(name)
+    if k=='idle':return
+    target=getattr(interaction.target,'sim_info',None)
+    if not sim.sim_info.is_npc and not getattr(target,'is_npc',False):return
+    now=clock()
+    sid=sim.sim_info.sim_id
+    guard_effect(observe_interaction,sim.sim_info,target,name,now,interaction)
+    try:lived_event(sim.sim_info,target,k,name,now)
+    except Exception as exc:error(exc)
+    if not k or 'reject' in name or 'decline' in name:return
+    record_pair(sim.sim_info,target,k,now)
+    if not sim.sim_info.is_npc:return
+    if len(history)>512:history.clear()
+    events=history.setdefault(sid,[])
+    events.append((now,k,getattr(target,'sim_id',None)))
+    del events[:-12]
+    stats['memories']+=1
+
+def factor(sim,k,target,now):
+    info=sim.sim_info
+    human=info.is_human
+    if not human and not info.is_pet:return 1
+    traits,values,jobs,jealous,bonds,profiles=snapshot(sim,now)
+    for job,tasks in TUNING['roles'].items():
+        if k in tasks and job in jobs:
+            stats['jobs']+=1
+            return tasks[k]
+    if k=='fire':return 1
+    if not human:
+        strength=TUNING['animal'].get(k)
+        if strength is None:return 1
+        stats['pets']+=1
+        return 1+strength/400
+    ad=TUNING['ads'].get(k)
+    weight=1.0
+    for trait in traits:weight*=DIRECT.get(trait,{}).get(k,1.0)
+    if k=='hygiene':
+        return 1+max(0,min(1,(40-values.get('hygiene',40))/120))*0.18
+    need=ESSENTIAL.get(k)
+    if ad:
+        _,slot,base,delta,trait=ad
+        if not need and slot in (14,15):need=SLOTS[slot]
+        affinity=1.0 if TRAITS[trait] in traits else 0.5
+        strength=max(0,min(100,base+delta*affinity))
+        if affinity==1:weight+=min(0.18,max(0,delta)/200)
+        if need and need in values:
+            stats['needs']+=1
+            deficit=max(0,min(1,(40-values[need])/120))
+            weight+=deficit*strength/110
+    if k in ESSENTIAL:
+        if k in ('nap','bath'):weight*=personal_factor(info,k,now,100)
+        return min(1.85,weight)
+    age_bias,goal_bias=(row.get(k,0) for row in profiles)
+    if age_bias or goal_bias:
+        trace['profiles']+=1
+        weight*=1+0.10*age_bias+0.15*goal_bias
+    other=getattr(target,'sim_info',None)
+    partner=getattr(other,'sim_id',None)
+    if k in SOCIAL and other and other.is_human and partner!=info.sim_id:
+        if partner not in bonds:
+            tracker=info.relationship_tracker
+            value=tracker.get_relationship_score(partner)
+            bits=sentiment(info,partner)
+            bonds[partner]=(100+max(-100,min(100,round(value))),bits)
+        idx,bits=bonds[partner]
+        weight*=social_factor(info,partner,now,k,traits,values,bits,idx)
+        if k in CURVES:weight*=CURVES[k][idx]
+        if bits:
+            stats['sentiments']+=1
+            if any(x in bits for x in ('furiousat','bitterat','hurtby')):
+                if k in FRIENDLY or k in ('kiss','flirt'):weight*=0.78
+                if k=='apology':weight*=1.15
+            elif any(x in bits for x in ('closeto','adoringto')) and k in FRIENDLY:
+                weight*=1.12
+    if jealous and (k=='jealous' or (k in SOCIAL and partner in bonds and betrayed(bonds[partner][1]))):
+        scale=TUNING['jealousy_scale']*(1.2 if 'jealous' in traits else 1)
+        if k in ('jealous','irritate'):weight*=1+scale*0.4
+        if k in ('kiss','flirt'):weight*=1-scale*0.45
+    prefs=TUNING['traits'].get(k,{})
+    affinity=sum(v for t,v in prefs.items() if t in traits)/max(1,sum(prefs.values()))
+    weight*=1+0.18*affinity
+    recent=history.get(info.sim_id,())
+    if recent:
+        stamp,last,person=recent[-1]
+        edges=TUNING['next_actions'].get(last,{})
+        if 0<=now-stamp<180 and k in edges and (not person or person==partner):
+            weight*=1+0.22*edges[k]/max(edges.values())
+        for stamp,prev,person in reversed(recent):
+            if not 0<=now-stamp<360:continue
+            if person!=partner:continue
+            if prev==k and now-stamp<45:
+                weight*=0.78
+                break
+            if partner and prev in HOSTILE and k in FRIENDLY:
+                weight*=0.82
+                break
+            if partner and prev in FRIENDLY and k in FRIENDLY:
+                weight*=1.09
+                break
+    weight*=personal_factor(info,k,now,bonds.get(partner,(100,''))[0])
+    return max(0.5,min(1.85,weight))
+
+def install():
+    mix=_MixerAutonomy._create_and_score_mixers
+    full=FullAutonomy._calculate_interaction_score
+    complete=Interaction._trigger_interaction_complete_test_event
+    if getattr(mix,'ts2_social',False):return
+    def mixers(self,*args,**kwargs):
+        scores=mix(self,*args,**kwargs)
+        trace['mixerCalls']+=1
+        if not scores:trace['empty']+=1
+        if enabled and scores:
+            try:
+                sim=self._sim
+                if not sim.sim_info.is_npc:
+                    trace['household']+=1
+                    return scores
+                stats['mixer']+=1
+                now=clock()
+                for action,(score,aop) in scores.items():
+                    k=eligible(score,action)
+                    if k:
+                        mult=factor(sim,k,aop.target,now)
+                        if mult!=1:
+                            scores[action]=(score*mult,aop)
+                            changed(k,mult)
+            except Exception as e:error(e)
+        return scores
+    def primary(self,interaction,*args,**kwargs):
+        result=full(self,interaction,*args,**kwargs)
+        trace['primaryCalls']+=1
+        if enabled:
+            try:
+                score,part=result
+                sim=self._sim
+                if not sim.sim_info.is_npc:
+                    trace['household']+=1
+                    return result
+                stats['full']+=1
+                k=eligible(score,interaction.affordance)
+                if k:
+                    mult=factor(sim,k,interaction.target,clock())
+                    if mult!=1:
+                        changed(k,mult)
+                        return score*mult,part
+            except Exception as e:error(e)
+        return result
+    def finished(self,*args,**kwargs):
+        result=complete(self,*args,**kwargs)
+        trace['completed']+=1
+        if enabled:
+            try:remember(self)
+            except Exception as e:error(e)
+        return result
+    mixers.ts2_social=True
+    _MixerAutonomy._create_and_score_mixers=mixers
+    FullAutonomy._calculate_interaction_score=primary
+    Interaction._trigger_interaction_complete_test_event=finished
+
+    @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
+    def status(_connection=None):
+        out=commands.CheatOutput(_connection)
+        out('TS2 Social 0.7 '+('ON' if enabled else 'OFF'))
+        report_family(out,False)
+        report_changes(out)
+        out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
+        out('Journal={} pairs={} loaded={} saves={}'.format(book.status,len(book.rows),book.loaded,book.writes))
+        try:
+            population=list(services.sim_info_manager().instanced_sims_gen())
+            npcs=sum(1 for s in population if s.sim_info.is_npc)
+            out('NPCs={} | active household here={} | hooks={}/3'.format(npcs,len(population)-npcs,
+                sum((FullAutonomy._calculate_interaction_score is primary,
+                     _MixerAutonomy._create_and_score_mixers is mixers,
+                     Interaction._trigger_interaction_complete_test_event is finished))))
+        except Exception as e:out('Population unavailable: '+str(e)[:80])
+        out(' '.join('{}={}'.format(k,v) for k,v in stats.items()))
+        out(' '.join('{}={}'.format(k,v) for k,v in trace.items()))
+        if examples:out(' | '.join('{}={}'.format(k,v) for k,v in examples.items()))
+        if last_error:out(last_error)
+
+    @commands.Command('ts2social.life',command_type=commands.CommandType.Live)
+    def show_life(_connection=None):
+        out=commands.CheatOutput(_connection)
+        if not enabled:
+            out('TS2 Social is off')
+            return
+        try:
+            now=clock()
+            sims=[s.sim_info for s in services.sim_info_manager().instanced_sims_gen() if eligible_life(s.sim_info)]
+            if not sims:out('No eligible NPC here.')
+            for info in sims[:3]:
+                s=personal(info,now)
+                check_life(info,s,now)
+                describe_life(out,info,s)
+        except Exception as exc:out(str(exc)[:100])
+
+    @commands.Command('ts2social.away',command_type=commands.CommandType.Live)
+    def show_away(_connection=None):
+        out=commands.CheatOutput(_connection)
+        out('Scheduled={} | '.format(alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
+        recent=sorted(((s['period'],key,s) for key,s in book.lives.items() if s['activity']),reverse=True)
+        for period,key,s in recent[:6]:
+            info=services.sim_info_manager().get(int(key))
+            out('{} | {} | {} | contact={}'.format(display_name(info) if info else '..'+key[-4:],
+                localized_term(s['goal']),localized_term(s['activity']),s['met']%10000 or '-'))
+        if last_error:out(last_error)
+
+    @commands.Command('ts2social.progress',command_type=commands.CommandType.Live)
+    def progress(_connection=None):
+        report_changes(commands.CheatOutput(_connection))
+
+    @commands.Command('ts2social.family',command_type=commands.CommandType.Live)
+    def show_family(_connection=None):
+        report_family(commands.CheatOutput(_connection),True)
+
+    @commands.Command('ts2social.familytoggle',command_type=commands.CommandType.Live)
+    def family_switch(_connection=None):
+        global family_enabled
+        family_enabled=not family_enabled
+        report_family(commands.CheatOutput(_connection),False)
+
+    @commands.Command('ts2social.goal',command_type=commands.CommandType.Live)
+    def set_goal(suffix:str='',goal:str='',_connection=None):
+        out=commands.CheatOutput(_connection)
+        if not enabled or not suffix.isdigit() or goal.lower() not in TARGETS:
+            out('ts2social.goal <last 4 digits> <goal> | '+' '.join(sorted(TARGETS)))
+            return
+        try:
+            matches=[s.sim_info for s in services.sim_info_manager().instanced_sims_gen()
+                     if eligible_life(s.sim_info) and s.sim_info.sim_id%10000==int(suffix)]
+            if len(matches)!=1:
+                out('Select one unique visible NPC from ts2social.life')
+                return
+            info=matches[0]
+            now=clock()
+            state=personal(info,now)
+            key=goal.lower()
+            if state['done'] or (key in ('partners','anniversary','romance','firstdates','dreamdates') and age_name(info) not in ADULTS):
+                out('Goal completed or unavailable for this age')
+                return
+            state.update(goal=key,checked=-360,progress=0,target=TARGETS[key])
+            check_life(info,state,now)
+            describe_life(out,info,state)
+        except Exception as exc:out(str(exc)[:100])
+
+    @commands.Command('ts2social.effects',command_type=commands.CommandType.Live)
+    def effects(_connection=None):
+        global changes_enabled
+        changes_enabled=not changes_enabled
+        report_changes(commands.CheatOutput(_connection))
+
+    @commands.Command('ts2social.memory',command_type=commands.CommandType.Live)
+    def journal(_connection=None):
+        out=commands.CheatOutput(_connection)
+        try:
+            now=clock()
+            rows=book.rows
+            out('Journal={} | records={} | pairs={} | loaded={} | saves={}'.format(
+                book.status,sum(map(len,rows.values())),len(rows),book.loaded,book.writes))
+            recent=sorted(rows,key=lambda pair:rows[pair][-1][0],reverse=True)
+            for a,b in recent[:5]:
+                anger,warmth,jealousy,last=book.feelings(a,b,now)
+                out('..{} -> ..{} | {} | grudge={:.0%} warmth={:.0%} jealousy={:.0%}'.format(
+                    a%10000,b%10000,rows[a,b][-1][1],anger,warmth,jealousy))
+            if last_error:out(last_error)
+        except Exception as e:out('Journal: '+str(e)[:100])
+
+    @commands.Command('ts2social.toggle',command_type=commands.CommandType.Live)
+    def toggle(_connection=None):
+        global enabled
+        enabled=not enabled
+        history.clear()
+        snapshots.clear()
+        status(_connection)
+
+    @commands.Command('ts2social.probe',command_type=commands.CommandType.Live)
+    def probe(_connection=None):
+        global previewing
+        out=commands.CheatOutput(_connection)
+        old_stats,old_trace=stats.copy(),trace.copy()
+        previewing=True
+        try:
+            sims=list(services.sim_info_manager().instanced_sims_gen())
+            sim=next((s for s in sims if s.sim_info.is_npc and s.sim_info.is_human),None)
+            if sim is None:
+                out('No human NPCs here. Visit a busy lot.')
+                return
+            other=next((s for s in sims if s is not sim and s.sim_info.is_human),None)
+            now=clock()
+            traits,values,jobs,jealous,bonds,rows=snapshot(sim,now)
+            names,axes=read_traits(sim.sim_info)
+            out('Traits: {} -> {}'.format(', '.join(names[:8]) or 'none',', '.join(sorted(axes)) or 'unmapped'))
+            out('Preview only | traits={} motives={} ageProfile={} aspirationProfile={}'.format(
+                len(traits),len(values),bool(rows[0]),bool(rows[1])))
+            tests=['eat','sleep','shower','clean','play','chess']
+            if other is not None:tests+=['talk','entertain']
+            for k in tests:
+                try:
+                    weight=factor(sim,k,other if k in SOCIAL else None,now)
+                    out('{} x{:.3f}'.format(k,weight))
+                except Exception as e:out('{}: {} {}'.format(k,type(e).__name__,str(e)[:72]))
+        except Exception as e:out('Preview failed: {} {}'.format(type(e).__name__,str(e)[:72]))
+        finally:
+            previewing=False
+            stats.update(old_stats)
+            trace.update(old_trace)
+install()
+try:install_background()
+except Exception as exc:error(exc)
+try:install_events()
+except Exception as exc:error(exc)
+

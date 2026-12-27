@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.tmp
+*.backup
+*.save*
+Backup-before-*/
+TS2SocialMemory/
+curves.txt
+tuning.txt
+coverage.json
+inspect37.txt
+TS2Social-0.6-Tester-RU.*
+*.stage

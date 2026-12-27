@@ -1,0 +1,165 @@
+import marshal, importlib.util, types, sys
+src=open('mapping.py').read()+'\n'+open('ts2social.py').read().replace('CURVES = None','CURVES = '+open('curves.txt').read()).replace('TUNING = None','TUNING = '+open('tuning.txt').read())
+src=src.replace('# MEMORY_CODE',open('memory.py').read())
+src=src.replace('# LIFE_CODE',open('life.py',encoding='utf-8').read())
+src=src.replace('# PROGRESS_CODE',open('progress.py').read())
+src=src.replace('# FAMILY_CODE',open('family.py',encoding='utf-8').read())
+code=compile(src,'ts2social.py','exec')
+N=types.SimpleNamespace
+class Population:
+    def on_loading_screen_animation_finished(self):return 17
+class Situation:
+    def run_situation_ended_events(self):return 18
+sys.modules['situations.base_situation']=N(BaseSituation=Situation)
+sys.modules['situations.situation_types']=N(SituationMedal=N(GOLD=3))
+sys.modules['sims.sim_info_manager']=N(SimInfoManager=Population)
+sys.modules['date_and_time']=N(create_time_span=lambda hours:hours)
+sys.modules['alarms']=N(add_alarm=lambda owner,period,fn,**kw:N(fn=fn,period=period),cancel_alarm=lambda h:None)
+class Mode:
+    def _create_and_score_mixers(self, scores):return scores
+    def _calculate_interaction_score(self, interaction,score):return score,0.42
+class Event:
+    def _trigger_interaction_complete_test_event(self):return 'done'
+minute=30
+z=object()
+sys.modules['services']=N(current_zone=lambda:z,time_service=lambda:N(sim_now=N(absolute_minutes=lambda:minute)))
+sys.modules['autonomy.autonomy_modes']=N(_MixerAutonomy=Mode,FullAutonomy=Mode)
+sys.modules['interactions.base.interaction']=N(Interaction=Event)
+cmds={}
+def register(name,**kwargs):
+    def wrap(f):
+        cmds[name]=f
+        return f
+    return wrap
+sys.modules['sims4']=N(commands=N(Command=register,CommandType=N(Live=1),CheatOutput=lambda c:print))
+sys.modules['sims4.commands']=sys.modules['sims4'].commands
+exec(code)
+m=Mode()
+def obj(s):return type(s,(),{})
+def actor(npc=True,human=True):
+    info=N(sim_id=10,is_npc=npc,is_human=human,is_pet=not human,get_traits=lambda:[],commodity_tracker=[],relationship_tracker=N(get_relationship_score=lambda i:i,get_all_bits=lambda i:[]))
+    m._sim=N(sim_info=info,autonomy_component=N(active_roles=[]),buff_component=[])
+    snapshots.clear()
+    history.clear()
+    return info
+def act(name,target=None):
+    e=Event()
+    e.sim=m._sim
+    e.target=target
+    e.affordance=obj(name)
+    return e
+def score(name,base=10,target=None):
+    val,part=m._calculate_interaction_score(act(name,target),base)
+    assert part==0.42
+    return val
+def test(rel):
+    a=N(target=N(sim_info=N(sim_id=rel,is_human=True)))
+    keys=[obj('mixer_social_'+n) for n in ('Fight','Hug','Other','Joke')]
+    result=m._create_and_score_mixers({k:(0 if j==3 else 10,a) for j,k in enumerate(keys)})
+    return [result[k][0] for k in keys]
+actor()
+assert test(-80)[0]>10>test(80)[0]
+assert test(80)[1]>10>test(-80)[1]
+assert test(80)[2:]==[10,0]
+actor(False)
+assert test(80)==[10,10,10,0] and score('bed_sleep')==10
+assert act('hug')._trigger_interaction_complete_test_event()=='done' and not history
+actor(True,False)
+assert score('cat_scratch')>10 and score('dog_sniff')>10
+for job,tasks in TUNING['roles'].items():
+    actor()
+    m._sim.autonomy_component.active_roles=[obj('roleState_'+job)()]
+    for task in tasks:assert factor(m._sim,task,None,clock())==tasks[task]>1
+for name,need in [('Bed_Sleep','Energy'),('food_Eat','Hunger'),('shower_TakeShower','Hygiene'),('Toilet_Use','Bladder'),('TV_Watch','Fun')]:
+    info=actor()
+    stat=obj('motive_'+need)()
+    info.commodity_tracker=[stat]
+    stat.get_value=lambda:90
+    rested=score(name)
+    minute+=1
+    stat.get_value=lambda:-75
+    assert score(name)>rested,name
+    assert score(name,0)==0 and score(name,-1)==-1
+info=actor()
+prior=score('Clean')
+info.get_traits=lambda:[obj('trait_Neat')]
+minute+=1
+assert score('Clean')>prior
+target=N(sim_info=N(sim_id=75,is_human=True,is_npc=False))
+before=score('mixer_social_Hug',target=target)
+assert act('mixer_social_Hug',target)._trigger_interaction_complete_test_event()=='done'
+assert score('mixer_social_Hug',target=target)<before
+z=object()
+assert score('mixer_social_Hug',target=target)>before and not history
+info.relationship_tracker.get_all_bits=lambda i:[obj('sentimentBit_Actor_BitterAt_Target_ST_fight')]
+minute+=1
+assert score('mixer_social_Hug',target=target)<before
+prior=score('flirt',target=target)
+minute+=1
+m._sim.buff_component=[obj('Buff_Jealousy_CaughtCheating')()]
+assert score('flirt',target=target)==prior
+info.relationship_tracker.get_all_bits=lambda i:[obj('sentimentBit_Actor_FuriousAt_Target_ST_cheating')] if i==75 else []
+minute+=1
+assert score('flirt',target=target)<prior
+assert trace['jealousy']>0
+assert score('unknown')==10
+class Detail(float):pass
+d=Detail(7.0)
+assert score('flirt',d,target) is d
+assert trace['special'] and trace['nonpositive'] and trace['unknown']
+assert trace['household'] and trace['primaryCalls'] and trace['mixerCalls']
+assert trace['completed'] and trace['matched'] and 'lastChange' in examples
+assert m._create_and_score_mixers({})=={} and trace['empty']
+info=actor()
+base_chess=score('chess_play')
+info.primary_aspiration=obj('Track_Knowledge_A')
+minute+=1
+assert score('chess_play')>base_chess
+info.primary_aspiration=None
+minute+=1
+base_dance=score('Dance')
+info.age=N(name='CHILD')
+minute+=1
+assert score('Dance')>base_dance
+assert trace['profiles']>=2
+assert len(TUNING['profiles'])==12
+assert profile(N(age=N(name='YOUNGADULT')),[])[0]==TUNING['profiles']['age_adult']
+services.sim_info_manager=lambda:N(instanced_sims_gen=lambda:[m._sim,N(sim_info=N(is_npc=False))])
+messages=[]
+commands.CheatOutput=lambda c:messages.append
+cmds['ts2social.status']()
+assert 'NPCs=1 | active household here=1 | hooks=3/3' in messages
+services.sim_info_manager=lambda:N(instanced_sims_gen=lambda:[m._sim,target])
+baseline=(stats.copy(),trace.copy())
+cmds['ts2social.probe']()
+assert (stats,trace)==baseline and any(x.startswith('talk x') for x in messages)
+services.sim_info_manager=lambda:N(instanced_sims_gen=lambda:[])
+cmds['ts2social.probe']()
+assert messages[-1].startswith('No human NPCs')
+commands.CheatOutput=lambda c:print
+for k in ALIASES:
+    for i in range(0,101):
+        info.sim_id=i+100
+        assert 0.5<=factor(m._sim,k,target,clock())<=1.85
+assert stats['errors']==0,last_error
+cmds['ts2social.toggle']()
+assert test(-80)==[10,10,10,0]
+cmds['ts2social.toggle']()
+assert test(-80)[0]>10
+exec(open('test_memory.txt').read())
+assert changes_enabled
+changes_enabled=False
+exec(open('test_life.txt').read())
+changes_enabled=True
+assert family_enabled
+family_enabled=False
+exec(open('test_progress.txt').read())
+family_enabled=True
+exec(open('test_family.txt').read())
+print('OK')
+open('ts2social.pyc','wb').write(importlib.util.MAGIC_NUMBER+bytes(12)+marshal.dumps(code))
+
+
+
+
+

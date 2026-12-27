@@ -1,0 +1,85 @@
+# Run the real adapter with a local persistence service stand-in.
+class Saves:
+    slot=12
+    guid=12345
+    cb=None
+    def get_save_slot_proto_guid(self):return self.guid
+    def get_save_slot_proto_buff(self):return N(slot_id=self.slot)
+    def add_manual_save_complete_callback(self,cb):self.cb=cb
+    def remove_manual_save_complete_callback(self,cb):assert self.cb==cb;self.cb=None
+service=Saves()
+manager=object()
+services.get_persistence_service=lambda:service
+services.sim_info_manager=lambda:manager
+root=os.path.join(os.getcwd(),'__pycache__','journal-'+os.urandom(6).hex())
+book=Notebook(root)
+z=object()
+info=actor()
+clock()
+assert book.status=='new' and service.cb
+info.trait_tracker=N(personality_traits=(obj('trait_FamilyOriented'),obj('trait_Jealous'),obj('trait_Active')))
+names,axes=read_traits(info)
+assert len(names)==3 and {'nice','active'}<=axes
+assert eligible(3,obj('emotion_idle')) is None and trace['ignored']==1
+for s,k in [('mixer_social_GossipAboutVideoGamePros','talk'),('mixer_social_Apologize','apology'),('mixer_social_InsultFace_targeted_mean','irritate'),('SocialGroup_Basic_SuperSocial','talk'),('mixer_social_CallOver','invite')]:
+    assert action_kind(s.lower())==k,(s,k)
+base=score('mixer_social_Hug',target=target)
+npc=m._sim
+offense=act('mixer_social_Insult',npc)
+offense.sim=target
+offense._trigger_interaction_complete_test_event()
+assert book.feelings(10,75,minute)[0]==0.75 and not book.feelings(75,10,minute)[0]
+assert score('mixer_social_Hug',target=target)<base
+assert not os.path.exists(root)
+service.cb()
+assert book.status=='saved' and book.writes==1
+book.add(10,75,minute,'betrayal',100)
+manager=object()
+z=object()
+clock()
+assert book.status=='loaded' and book.loaded==1 and book.feelings(10,75,minute)[2]==0
+assert book.feelings(10,75,minute+168*60)[0]==0
+minute+=10
+offense.affordance=obj('mixer_social_Apologize')
+offense._trigger_interaction_complete_test_event()
+assert 0<book.feelings(10,75,minute)[0]<0.3
+service.slot=13
+service.cb()
+manager=object()
+z=object()
+clock()
+assert book.loaded==2 and book.writes==2
+service.slot=12
+manager=object()
+z=object()
+clock()
+assert book.loaded==1
+service.guid=98765
+manager=object()
+z=object()
+clock()
+assert not book.rows
+service.guid=12345
+manager=object()
+z=object()
+clock()
+assert book.loaded==1
+book.add(10,75,minute+100,'betrayal',100)
+service.cb()
+manager=object()
+z=object()
+clock()
+assert book.loaded==1
+info.relationship_tracker.get_all_bits=lambda i:[obj('sentimentBit_Actor_BitterAt_Target_LT_cheating')]
+act('sim_Chat',target)._trigger_interaction_complete_test_event()
+assert book.feelings(10,75,minute)[2]==1
+assert not book.feelings(10,76,minute)[2]
+assert stats['errors']==0,last_error
+print('Journal / save-as / reload / traits / incoming offense / apology / jealousy OK')
+assert 'jealous' in axes
+commands.CheatOutput=lambda c:messages.append
+cmds['ts2social.memory']()
+assert any('jealousy=100%' in msg for msg in messages)
+assert action_kind('mixer_social_gossipaboutneighbors')=='talk'
+assert social_factor(info,77,minute,'greet',{'outgoing'},{'social':-50},'',100)>social_factor(info,77,minute,'greet',{'shy'},{'social':65},'',100)
+assert social_factor(info,75,minute,'flirt',set(),{},'',100)<social_factor(info,77,minute,'flirt',set(),{},'',100)

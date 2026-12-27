@@ -1,0 +1,78 @@
+# Local action families. Substrings apply to normalized names in either game.
+ALIASES = {
+ 'mail': 'delivermail mailmandeliver mailboxdeliver mailmanputmail',
+ 'checkout': 'ringup checkoutcustomer processsale',
+ 'massage': 'givemassage massagetablegive',
+ 'coach': 'coach mentorfitness trainclient',
+ 'dj': 'djboothplay djboothperform djboothspin',
+ 'barista': 'makeespresso espressobarmake baristamake servecoffee',
+ 'bar': 'makedrink makeadrink mixdrink tendbar servedrink barpour',
+ 'serve': 'takeorder deliverorder waiter serveorder busstable cleartable',
+ 'baby': 'changediaper diaperchange feedbaby feedinfant bottlefeed givebottle bathebaby cuddlebaby breastfeed burpbaby careforbaby babysit',
+ 'toddler': 'feedtoddler givetoddlerabath readtosleep pottytrain tucking tuckin readtochild',
+ 'petcare': 'givepet hugpet givelove petcare brushpet walkdog dogwalk givepetatreat fillbowl feedpet',
+ 'fire': 'extinguish fightfire',
+ 'jealous': 'jealous caughtcheating confrontaboutcheating accuseofcheating',
+ 'repair': 'repair fixbroken',
+ 'clean': 'clean washdishe dodishes mop throwaway takeouttrash emptytrash disposeof pickuptrash scrub',
+ 'garden': 'garden weed waterplant tendplant fertilize harvestplant sprayforbugs',
+ 'bladder': 'usetoilet toiletuse toiletpee toiletrelief uselitterbox litterboxuse potty peeon peeoutside',
+ 'teeth': 'brushteeth',
+ 'bath': 'bubblebath takeabath bathtubbath bathe',
+ 'shower': 'shower spongebath',
+ 'nap': 'takenap takeanap napons napin couchnap powernap',
+ 'sleep': 'sleep',
+ 'coffee': 'drinkcoffee drinkespresso drinkhotchocolate',
+ 'cook': 'cook grill bake preparefood servemeal servefood',
+ 'eat': 'grabaplate grabplate grabserving grabaserving eatfood eatmeal eatsnack eatasnack eatfrom eatgourmet havemeal haveasnack getleftovers hungerautonomous',
+ 'homework': 'homework doassignment domyassignment',
+ 'chess': 'chess',
+ 'game': 'videogame playgame computergame gamingconsole',
+ 'tv': 'watchtv tvwatch watchtelevision watchmovie',
+ 'read': 'readbook readabook readanovel bookread bookshelfread',
+ 'write': 'writenovel writeanovel writingpractice practicewriting',
+ 'paint': 'paint easel',
+ 'piano': 'piano',
+ 'violin': 'violin',
+ 'guitar': 'guitar',
+ 'fish': 'gofishing fishingfish catchafish catchacatfish catchabass catchaboot',
+ 'swim': 'swim',
+ 'dance': 'dance dancing',
+ 'exercise': 'workout exercise jog treadmill weightmachine',
+ 'yoga': 'yoga meditate',
+ 'photo': 'takephoto takeaphoto selfie',
+ 'gift': 'givegift givesimagift giveagift',
+ 'greet': 'greet introduction',
+ 'apology': 'apolog',
+ 'comfort': 'console cheerup comfortsim',
+ 'prank': 'prank scare trickwith',
+ 'fight': 'fight slap shove',
+ 'irritate': 'insult mock yellat irritate taunt arguewith',
+ 'kiss': 'kiss makeout',
+ 'hug': 'hug embrace',
+ 'flirt': 'flirt pickupline',
+ 'appreciate': 'compliment thank praise appreciate admire',
+ 'entertain': 'joke funnystory entertain',
+ 'memory': 'reminisce sharememory sharememories recallmemory',
+ 'talk': 'chat talk discuss conversation askabout',
+ 'fetch': 'fetch',
+ 'scratch': 'scratch chew',
+ 'bark': 'bark growlat howlat',
+ 'sniff': 'sniff',
+ 'dig': 'dig',
+ 'nuzzle': 'nuzzle lick',
+ 'chase': 'chase pounce',
+ 'play': 'playwith playcatch playtag playtoy playon playin playalone',
+ 'relax': 'relax lounge',
+}
+EXACT = {'use':'bladder','eat':'eat','read':'read','nap':'nap','pee':'bladder','play':'play','talk':'talk','watch':'tv','dogroom':'petcare'}
+def normalize(s):
+    return ''.join(c for c in s.lower() if c.isalnum())
+def classify(s):
+    key=normalize(s)
+    if any(token in key for token in ('hammock','purchase','digital','swimsuit','sunbathe','firefighterequipment','firefighterleave')):return None
+    if 'pillowfight' in key or 'snowballfight' in key or 'waterballoonfight' in key:return 'play'
+    if 'firefighter' in key and 'extinguish' not in key and 'fightfire' not in key:return None
+    if key in EXACT: return EXACT[key]
+    for kind, words in ALIASES.items():
+        if any(w in key for w in words.split()): return kind

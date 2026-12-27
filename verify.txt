@@ -1,0 +1,7 @@
+import zipimport,os
+loader=zipimport.zipimporter('TS2Social.ts4script')
+code=loader.get_code('ts2social')
+assert code
+game=zipimport.zipimporter(os.path.join(os.environ['TS4_GAME'],'Data','Simulation','Gameplay','simulation.zip'))
+assert loader.get_data('ts2social.pyc')[:4]==game.get_data('autonomy/autonomy_modes.pyc')[:4]
+print('Archive import / game bytecode OK')

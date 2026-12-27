@@ -1,0 +1,129 @@
+# No game files or SaveGame changes. Use a synthetic population and temp journal.
+service.slot=35
+minute=1440
+population=[]
+friendships={}
+def make_info(sid,onlot=False):
+    r=N(get_target_sim_infos=lambda:population,get_relationship_score=lambda i:friendships.get(i,60),get_all_bits=lambda i:[])
+    i=N(is_human=True,is_npc=True,age=N(name='ADULT'),sim_id=sid,household_id=1000+sid,
+        is_instanced=lambda:onlot,relationship_tracker=r,get_traits=lambda:[],
+        genealogy=N(get_children_sim_ids_gen=lambda:[]),all_skills=[],
+        household=N(funds=N(money=1000)),career_tracker=N(careers={},currently_at_work=False))
+    population.append(i)
+    return i
+manager=Population()
+manager.get_all=lambda:population
+manager.get=lambda sid:next((s for s in population if s.sim_id==sid),None)
+manager.instanced_sims_gen=lambda:[N(sim_info=s) for s in population if s.is_instanced()]
+services.active_household_id=lambda:999
+z=object()
+local=make_info(120,True)
+player=make_info(126)
+player.is_npc=False
+player.household_id=999
+worker=make_info(132)
+worker.career_tracker.currently_at_work=True
+hidden=make_info(138)
+hidden._sim_ref=lambda:object()
+dead=make_info(144)
+dead.is_dead=True
+young=make_info(150)
+young.age=N(name='TODDLER')
+peers=[make_info(200+i) for i in range(36)]
+assert manager.on_loading_screen_animation_finished()==17
+assert alarm_handle and alarm_handle.period==1
+first=alarm_handle
+schedule()
+assert first is alarm_handle
+for t in range(6):
+    minute=1440+t*60
+    alarm_handle.fn(alarm_handle)
+    prior=LIFE_STATS['away']
+    alarm_handle.fn(alarm_handle)
+    assert prior==LIFE_STATS['away']
+assert LIFE_STATS['away']==36,LIFE_STATS
+assert LIFE_STATS['contacts']>0
+assert not any(str(x.sim_id) in book.lives for x in (player,worker,hidden,dead,young))
+assert not book.lives['120']['activity']
+for i in peers:
+    s=book.lives[str(i.sim_id)]
+    assert len(s['wants'])==4 and len(s['fears'])==3 and s['activity']
+    assert s['met']==0 or s['met']>=200
+assert not any(x<200 for pair in book.rows for x in pair)
+s=personal(local,minute)
+k=next(iter(s['wants']))
+before=s['points']
+fulfill(local,k,minute)
+assert s['points']>before and k not in s['wants'] and len(s['wants'])==4
+s['fears']={'hugreject':minute+1440,'attack':minute+1440,'insult':minute+1440}
+before=s['points']
+lived_event(local,player,'hug','mixer_social_hug',minute)
+assert s['points']>=before and 'hugreject' in s['fears']
+before=s['points']
+lived_event(local,player,'hug','mixer_social_hug_rejected',minute)
+assert s['points']==before+COSTS['hugreject'] and s['scares']==1
+lived_event(player,local,'irritate','mixer_social_insult',minute)
+assert s['scares']==2
+s['goal']='skills'
+local.all_skills=[N(get_user_value=lambda:10) for i in range(7)]
+minute+=360
+before=s['points']
+check_life(local,s,minute)
+assert s['done'] and s['points']==thresholds(s['age'])['perfect']
+before=s['points']
+minute+=360
+check_life(local,s,minute)
+assert s['points']==before
+local.career_tracker.careers={1:N(current_track_tuning=obj('career_scientist'),user_level=10)}
+assert select_life(local,set())=='science' and actual_progress(local,'science')==(10,10)
+service.cb()
+old_period=book.lives['200']['period']
+manager2=Population()
+manager2.get_all=manager.get_all
+manager2.get=manager.get
+manager2.instanced_sims_gen=manager.instanced_sims_gen
+manager=manager2
+z=object()
+manager.on_loading_screen_animation_finished()
+assert book.lives['120']['done'] and book.lives['200']['period']==old_period
+prior=LIFE_STATS.copy()
+first.fn(first)
+assert LIFE_STATS==prior
+enabled=False
+alarm_handle.fn(alarm_handle)
+assert LIFE_STATS==prior
+enabled=True
+cmds['ts2social.life']()
+cmds['ts2social.away']()
+assert any(localized_term('perfect') in x for x in messages)
+assert stats['errors']==0,last_error
+print('Life goal, wants, fear events, off-lot timer, exclusions, reload OK',LIFE_STATS)
+assert len(TARGETS)==37 and TARGETS['friends']==20 and TARGETS['family']==6
+assert set(AWARDS)==set(PATHS)
+assert thresholds('youngadult')==thresholds('adult')
+assert level({'age':'elder','points':9750})=='gold'
+assert level({'age':'teen','points':900})=='neutral'
+assert level({'age':'child','points':0})=='rock bottom'
+sample=dict(points=4000,decay=0,age='adult',done=False)
+decay(sample,360)
+assert sample['points']==3700
+decay(sample,360)
+assert sample['points']==3700
+for goal in TARGETS:
+    assert actual_progress(local,goal)[1]==TARGETS[goal]
+# A week of game time. Deliberately fire each hourly callback twice.
+prior=LIFE_STATS['away']
+for h in range(168):
+    minute+=60
+    alarm_handle.fn(alarm_handle)
+    eventcount=LIFE_STATS['away']
+    alarm_handle.fn(alarm_handle)
+    assert LIFE_STATS['away']==eventcount
+assert LIFE_STATS['away']-prior==36*28,(prior,LIFE_STATS)
+assert not any(str(x.sim_id) in book.lives for x in (player,worker,hidden,dead,young))
+assert all(len(row['wants'])==4 and len(row['fears'])==3 for row in book.lives.values())
+assert not book.lives['120']['activity']
+assert stats['errors']==0,last_error
+print('Seven days / all 37 targets / no duplicate background events OK',LIFE_STATS)
+
+
