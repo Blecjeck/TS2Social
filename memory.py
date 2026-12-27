@@ -126,9 +126,9 @@ class Notebook:
             if age<0:continue
             last=age
             strength=v*max(0,1-age/duration)
-            if k in ('fight','irritate','betrayal'):
+            if k in ('fight','irritate','betrayal','rival'):
                 anger+=strength
-                if k=='betrayal':jealousy+=strength
+                if k in ('betrayal','rival'):jealousy+=strength
             elif k=='apology':
                 anger*=0.35
                 jealousy*=0.60

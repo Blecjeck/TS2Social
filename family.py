@@ -163,25 +163,37 @@ def pick_partner(a,now):
     sid=current_pair(a)
     if sid:return services.sim_info_manager().get(sid) if sid>0 else None
     locked=family_journal(a).get('interest')
-    if locked and now-locked[1]<3*DAY:
-        peer=services.sim_info_manager().get(locked[0])
-        if peer and not current_pair(peer):return peer
-    best=None
-    best_score=-1
+    ranked=[]
     for b in contacts(a):
         if not available_pair(a,b) or current_pair(b):continue
         if a.household_id==b.household_id:continue
         rec=family_journal(b)
         if rec.get('cooldown',0)>now or now-rec.get('turn',-DAY)<DAY:continue
         interest=rec.get('interest')
-        if interest and interest[0]!=a.sim_id and now-interest[1]<3*DAY:continue
+        reciprocal=interest and interest[0]==a.sim_id and now-interest[1]<3*DAY
         friend=bond_score(a,b.sim_id,now)
         if friend<20 or not compatible(a,b):continue
         if any(book.feelings(x.sim_id,y.sim_id,now)[0] for x,y in ((a,b),(b,a))):continue
         love=love_score(a,b)
         if love<0:continue
-        score=friend+love+rank_seed(b.sim_id,now//DAY,'pair')*20
-        if score>best_score:best_score,best=score,b
+        spark=chemistry(a,b,now)[2]
+        if bolts(spark)<0:continue
+        prior=locked and locked[0]==b.sim_id and now-locked[1]<3*DAY
+        score=friend+love+0.7*spark+rank_seed(b.sim_id,now//DAY,'pair')*7
+        score+=12 if prior else 0
+        score+=15 if reciprocal else 0
+        if interest and not reciprocal and now-interest[1]<3*DAY:score-=20
+        ranked.append((score,b,bool(love>0 or prior or reciprocal)))
+    if not ranked:return
+    ranked.sort(key=lambda row:row[0],reverse=True)
+    best=ranked[0][1]
+    suitors=[b for _,b,interested in ranked if interested]
+    if len(suitors)>1 and suitors[0] is best:
+        state=family_journal(a)
+        if now-state.get('choice',-DAY)>=DAY:
+            state['choice']=now
+            triangle_log('choice',a,best,suitors[1],now,'')
+            remember_story(a.sim_id,'choice',best.sim_id,suitors[1].sim_id,now)
     return best
 
 def family_turn(a,now):
@@ -242,16 +254,19 @@ def family_turn(a,now):
     record['bad']=0
     if anger or betrayal or friend<15 or love<0:return
     if not compatible(a,b):return
+    spark=chemistry(a,b,now)[2]
+    if bolts(spark)<0:return
+    attraction=max(0.55,min(1.45,1+spark/100))
     if married:
         since=record.setdefault('married',now)
         if now-since>=3*DAY and friend>=50 and love>=50 and roll('child')<0.18:
             try_child(a,b,now)
-    if not (married or dating or engaged) and love==0 and roll('attraction')>0.38:return
+    if not (married or dating or engaged) and love==0 and roll('attraction')>0.38*attraction:return
     if not married:
         first['interest']=[b.sim_id,now]
         second['interest']=[a.sim_id,now]
     if love<95:
-        gain=5+int(friend/15)+int(roll('spark')*5)
+        gain=round((5+int(friend/15)+int(roll('spark')*5))*attraction)
         if love_delta(a,b,min(100-love,gain))>0:
             if love<=0 or love<crush<=love+gain:family_news('romance',a,b,now)
     love=love_score(a,b)
@@ -260,7 +275,7 @@ def family_turn(a,now):
             record['dating']=now
             family_news('steady',a,b,now)
         return
-    if roll('date')<0.64:
+    if roll('date')<0.64*attraction:
         family_news('dates',a,b,now)
         rating=round((friend+love)*5)
         for who,peer in ((a,b),(b,a)):
@@ -269,7 +284,7 @@ def family_turn(a,now):
             if rating>=RULES['date_levels'][4]:state.setdefault('goldDates',{})['away-'+key+'-'+str(day)]=1
             book.add(who.sim_id,peer.sim_id,now,'appreciate',50)
     since=record.setdefault('dating',now)
-    if not married and now-since>=3*DAY and love>=deep and friend>=55 and roll('marry')<0.45:
+    if not married and now-since>=3*DAY and love>=deep and friend>=55 and roll('marry')<0.45*attraction:
         if now-book.family.get('lastWedding',-DAY)<DAY:return
         if set_relationship(a,b,'weddings'):
             record['married']=now

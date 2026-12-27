@@ -1,0 +1,79 @@
+minute+=DAY
+actors=[make_info(95000+i) for i in range(5)]
+hero,one,two,spouse,admirer=actors
+manager.get_all=lambda:actors
+manager.instanced_sims_gen=lambda:[N(sim_info=x) for x in actors if x.is_instanced()]
+ratings={}
+visible=False
+for p in actors:
+    p.gender=p.sim_id%2
+    p.fiance_sim_id=p.spouse_sim_id=None
+    p.get_attracted_genders=lambda kind:{0,1}
+    p.incest_prevention_test=lambda other:True
+    p.get_sim_instance=lambda p=p:N(can_see=lambda other:visible) if p.is_instanced() else None
+    p.relationship_tracker=N(get_target_sim_infos=lambda:[one,two],
+        get_relationship_score=lambda sid,t=None:20 if t else 50,
+        get_compatibility_score=lambda sid:0,
+        get_all_bits=lambda sid,p=p:[obj('relbit_attraction_{}_actor_rating_target'.format(ratings[p.sim_id,sid]))]
+            if (p.sim_id,sid) in ratings else [])
+assert all(row.count(1)==row.count(-1)==2 for row in CHEM['signs'])
+assert [bolts(i) for i in (-25,-24,10,20,40)]==[-1,0,1,2,3]
+assert sorted(taste_profile(hero,minute)['prefs'].values())==[-1,1,1]
+one.get_traits=lambda:[obj('trait_attraction_characteristics_clean_turnon'),obj('trait_attraction_romancestyles_flirting_turnoff')]
+assert taste_profile(one,minute)['prefs']=={'neat':1}
+assert taste_profile(one,minute)['styles']=={'flirting':-1}
+ratings[hero.sim_id,one.sim_id]=5
+ratings[one.sim_id,hero.sim_id]=1
+ab,ba,total=chemistry(hero,one,minute)
+assert ab>ba and total<=-25 and romance_weight(hero,one,minute,'emotional')==0.5
+assert pick_partner(hero,minute) is two
+ratings[one.sim_id,hero.sim_id]=5
+assert pick_partner(hero,minute) is one
+assert book.family['triangles'][-1][1]=='choice'
+one.incest_prevention_test=lambda other:False
+assert pick_partner(hero,minute) is two
+one.incest_prevention_test=lambda other:True
+one.get_attracted_genders=lambda kind:set()
+assert pick_partner(hero,minute) is two
+one.get_attracted_genders=lambda kind:{0,1}
+one.age=N(name='TEEN')
+assert pick_partner(hero,minute) is two
+one.age=N(name='ADULT')
+assert romance_category('TryForBaby',None)=='woohoo'
+for p in actors:p.is_instanced=lambda:True
+hero.spouse_sim_id=spouse.sim_id
+spouse.spouse_sim_id=hero.sim_id
+spouse.get_traits=lambda:[obj('trait_relexpectations_emotionalexclusivity_no'),obj('trait_relexpectations_physicalexclusivity_yes')]
+def witness(name,k='kiss'):
+    witness_romance(hero,one,k,name,minute)
+witness('kiss')
+visible=True
+assert action_kind('mixer_social_romantic_complimentappearance')=='flirt'
+assert action_kind('mixer_social_romantic_firstkiss')=='kiss'
+remember(N(sim=N(sim_info=hero),target=N(sim_info=one),affordance=obj('mixer_social_romantic_kiss_rejected'),global_outcome_result=False))
+witness('friendly_kiss')
+witness('kiss_rejected')
+witness('flirt','flirt')
+assert len(book.family['triangles'])==1
+family_journal(admirer)['interest']=[hero.sim_id,minute]
+witness('kiss')
+witness('kiss')
+assert [row[1] for row in book.family['triangles']]==['choice','betrayal','rival']
+assert book.feelings(spouse.sim_id,hero.sim_id,minute)[2]>0
+assert book.feelings(admirer.sim_id,hero.sim_id,minute)[2]==0
+assert book.feelings(admirer.sim_id,one.sim_id,minute)[2]>0
+messages.clear()
+cmds['ts2social.chemistry']('95000','95001')
+cmds['ts2social.triangles']()
+assert any('молнии' in line for line in messages) and any('Соперничество' in line for line in messages)
+service.cb()
+assert book.status=='saved'
+m2=Population()
+m2.get=manager.get
+manager=m2
+z=object()
+clock()
+assert book.status=='loaded' and len(book.family['triangles'])==3
+assert book.feelings(admirer.sim_id,one.sim_id,minute)[2]>0
+assert stats['errors']==0,last_error
+print('Attraction, preferences, partner choice, eligibility, sight, boundaries, rivalry, reporting and reload OK')

@@ -120,6 +120,7 @@ for g,i,n,b in records(0x42434f4e):
    autonomy.setdefault('social_ads',{})[key]=tuple(map(avg,zip(*struct.iter_unpack('<hh',b[2:2+b[0]*2]))))
 assert 'distress' in autonomy and 'talk' in autonomy['social_ads']
 exec(pathlib.Path('extract_relations.py').read_text())
+exec(pathlib.Path('extract_chemistry.py').read_text())
 for fn in ['Wants','WantTrees']:
  data=(path.parent.parent/'Wants'/(fn+'.package')).read_bytes()
  count,pos,size=struct.unpack_from('<3I',data,36)

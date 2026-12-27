@@ -44,6 +44,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # CARE_CODE
 # EVENT_CODE
 # RELATION_CODE
+# CHEMISTRY_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -160,6 +161,8 @@ def action_kind(name):
     if 'tickle' in key:return 'tickle'
     if 'singkaraoke' in key or 'singduet' in key:return 'sing'
     if 'drinkjuice' in key:return 'drink'
+    if 'romantic' in key and any(w in key for w in ('firstkiss','kiss','makeout')):return 'kiss'
+    if 'romantic' in key and any(w in key for w in ('flirt','complimentappearance','pickupline','confessattraction')):return 'flirt'
     if 'familykiss' in key or 'kissfamily' in key:return 'kiss'
     if 'holdhands' in key or 'serenade' in key:return 'flirt'
     if 'social' in key and 'poke' in key:return 'fight'
@@ -213,6 +216,7 @@ def clock():
         history.clear()
         snapshots.clear()
         candidate_log.clear()
+        chem_cache.clear()
         zone = current
         bind_memory(int(services.time_service().sim_now.absolute_minutes()))
         if getattr(current,'is_zone_running',False):
@@ -252,6 +256,11 @@ def remember(interaction):
     snapshots.pop(sid,None)
     if target:snapshots.pop(target.sim_id,None)
     guard_effect(observe_interaction,sim.sim_info,target,name,now,interaction)
+    if target and target is not sim.sim_info:
+        result=getattr(interaction,'global_outcome_result',None)
+        outcome=str(getattr(result,'name','')).lower()
+        if result is not False and not any(x in outcome for x in ('fail','reject','cancel')):
+            guard_effect(witness_romance,sim.sim_info,target,k,name,now)
     guard_effect(social_result,sim.sim_info,target,k,name,now)
     try:lived_event(sim.sim_info,target,k,name,now)
     except Exception as exc:error(exc)
@@ -264,7 +273,7 @@ def remember(interaction):
     del events[:-12]
     stats['memories']+=1
 
-def factor(sim,k,target,now):
+def factor(sim,k,target,now,name=''):
     info=sim.sim_info
     human=info.is_human
     if not human and not info.is_pet:return 1
@@ -338,6 +347,10 @@ def factor(sim,k,target,now):
                 weight*=1.09
                 break
     weight*=personal_factor(info,k,now,bonds.get(partner,(100,''))[0],partner)
+    if other and partner!=info.sim_id:
+        modifier=romance_weight(info,other,now,romance_category(name,k))
+        weight*=modifier
+        if modifier<=0.5:weight=min(weight,0.5)
     return bound_decision(k,weight,values,decision)
 
 def install():
@@ -360,7 +373,7 @@ def install():
                 for action,(score,aop) in scores.items():
                     k=eligible(score,action)
                     if k:
-                        mult=factor(sim,k,aop.target,now)
+                        mult=factor(sim,k,aop.target,now,label(action))
                         record_candidate(sim,k,score,mult,now)
                         if mult!=1:
                             scores[action]=(score*mult,aop)
@@ -381,7 +394,7 @@ def install():
                 k=eligible(score,interaction.affordance)
                 if k:
                     now=clock()
-                    mult=factor(sim,k,interaction.target,now)
+                    mult=factor(sim,k,interaction.target,now,label(interaction.affordance))
                     record_candidate(sim,k,score,mult,now)
                     if mult!=1:
                         changed(k,mult)
@@ -403,7 +416,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.13 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.14 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -510,6 +523,14 @@ def install():
         changes_enabled=not changes_enabled
         report_changes(commands.CheatOutput(_connection))
 
+    @commands.Command('ts2social.chemistry',command_type=commands.CommandType.Live)
+    def show_chemistry(first:str='',second:str='',_connection=None):
+        report_chemistry(commands.CheatOutput(_connection),first,second)
+
+    @commands.Command('ts2social.triangles',command_type=commands.CommandType.Live)
+    def show_triangles(_connection=None):
+        report_triangles(commands.CheatOutput(_connection))
+
     @commands.Command('ts2social.relations',command_type=commands.CommandType.Live)
     def show_relations(suffix:str='',_connection=None):
         report_social(commands.CheatOutput(_connection),suffix,False)
@@ -541,6 +562,7 @@ def install():
         history.clear()
         snapshots.clear()
         candidate_log.clear()
+        chem_cache.clear()
         status(_connection)
 
     @commands.Command('ts2social.decisions',command_type=commands.CommandType.Live)
