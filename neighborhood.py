@@ -1,8 +1,8 @@
 # Ask TS4 for effective per-household rules. Do not change options or native arcs.
 STORY_RULES={'friends':'friendshipupdate','romance':'romanceupdate','child':'havechild',
-             'career':'joincareer','in':'movein','out':'moveout'}
+             'career':'joincareer','in':'movein','out':'moveout','quit':'quitcareer','retire':'retire'}
 STORY_TITLES={'friends':'дружба','romance':'романтика','child':'дети',
-              'career':'повышение','in':'въезд','out':'выезд'}
+              'career':'найм и повышение','in':'въезд','out':'выезд','quit':'увольнение','retire':'пенсия'}
 story_catalog={}
 story_blocks={}
 story_lookup_time=None
@@ -89,7 +89,7 @@ def report_stories(out,suffix):
     try:
         svc=services.get_story_progression_service()
         out('Соседские истории '+('ON' if svc.story_progression_enabled else 'OFF')+
-            ' | правил {}/6'.format(sum(story_resource(k) is not None for k in STORY_RULES)))
+            ' | правил {}/{}'.format(sum(story_resource(k) is not None for k in STORY_RULES),len(STORY_RULES)))
         out('Пропущено проверок — '+str(sum(story_blocks.values())))
         for reason,count in sorted(story_blocks.items(),key=lambda row:-row[1])[:4]:
             out('{} — {}'.format(reason,count))

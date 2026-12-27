@@ -1,0 +1,171 @@
+# Native semantics: add_career may remove the previous career internally.
+sys.modules['event_testing.resolver']=N(SingleSimResolver=lambda who:who)
+class JobTracker:
+    retirement=None
+    currently_at_work=False
+    has_custom_career=False
+    fail=''
+    def __init__(self):
+        self.careers={}
+        self.calls=[]
+    def add_career(self,job,**kw):
+        assert not any(kw[k] for k in ('show_confirmation_dialog','show_join_msg','give_skipped_rewards',
+            'post_quit_msg','show_icon_override_picker'))
+        self.calls.append(('add',job.guid64))
+        if self.fail=='reject':return
+        if self.fail!='both':self.careers.clear()
+        if self.fail=='late':
+            self.fail=''
+            raise RuntimeError('late failure')
+        job.user_level=kw['user_level_override']
+        if kw['career_track']:job.current_track_tuning=kw['career_track']
+        self.careers[job.guid64]=job
+    def remove_career(self,uid,post_quit_msg):
+        self.calls.append(('remove',uid))
+        del self.careers[uid]
+    def retire_career(self,uid):
+        self.calls.append(('retire',uid))
+        self.careers.clear()
+        self.retirement=N(uid=uid)
+def work_type(name,uid):
+    class Job(Course):
+        guid64=uid
+        is_work_time=False
+        can_quit=True
+        valid=True
+        def __init__(self,who):
+            self.sim_info=who
+            self.join_time=N(absolute_minutes=lambda:minute-20*DAY)
+        @classmethod
+        def is_valid_career(cls,sim_info):return cls.valid
+        career_story_progression=N(**{k:N(get_multiplier=lambda resolver:1) for k in ('joining','retiring','quitting')})
+    Job.__name__=name
+    return Job
+desk=work_type('career_Adult_Business',800)
+paint=work_type('career_Adult_Painter',801)
+medical=work_type('career_Adult_Active_Doctor',802)
+svc=N(get_career_list=lambda:[medical,paint,desk],is_sim_info_in_pending_career_event=lambda p:False)
+services.get_career_service=lambda:svc
+minute=(minute//DAY+2)*DAY+700
+def applicant(sid,job=None):
+    p=make_info(sid)
+    p.career_tracker=tr=JobTracker()
+    p.household=Home(p.household_id,7000,4)
+    if job:tr.careers[job.guid64]=job(p)
+    s=personal(p,minute)
+    s['goal']='business'
+    return p,tr,s,p.household.story_progression_rule_set
+worker,tr,career_state,rules=applicant(99101)
+previous_seed=rank_seed
+attempt='hire'
+def force_day(sid,day,key):
+    if key.startswith('employment-'):return 0 if key=='employment-'+attempt else 0.99
+    return previous_seed(sid,day,key)
+rank_seed=force_day
+rules.disabled={104}
+employment_turn(worker,career_state,minute)
+assert not tr.calls
+rules.disabled={107,108}
+minute+=DAY
+apply_progress(worker,career_state,minute)
+assert tr.calls==[('add',800)] and career_state['workDay']==minute//DAY and worker.household.funds.money==7000
+assert book.family['employment'][-1][2]=='hire'
+employment_turn(worker,career_state,minute)
+assert len(tr.calls)==1
+worker,tr,career_state,rules=applicant(99102,paint)
+attempt='switch'
+for deny in ({104},{107},{104,107}):
+    minute+=DAY
+    rules.disabled=deny
+    employment_turn(worker,career_state,minute)
+    assert not tr.calls
+rules.disabled=set()
+desk.valid=False
+minute+=DAY
+employment_turn(worker,career_state,minute)
+assert not tr.calls
+desk.valid=True
+minute+=DAY
+employment_turn(worker,career_state,minute)
+assert tr.calls==[('add',800)] and book.family['employment'][-1][2]=='switch'
+assert career_state['workLock']==minute+7*DAY
+for offset,fail in enumerate(('reject','late','both')):
+    worker,tr,career_state,rules=applicant(99110+offset,paint)
+    tr.fail=fail
+    old=tr.careers[801]
+    old.user_level=4
+    try:employment_turn(worker,career_state,minute)
+    except RuntimeError:pass
+    else:raise AssertionError(fail)
+    assert list(tr.careers)==[801] and tr.careers[801].user_level==4
+    assert not any(k=='remove' and uid==801 for k,uid in tr.calls)
+attempt='quit'
+worker,tr,career_state,rules=applicant(99103,paint)
+rules.disabled={107}
+employment_turn(worker,career_state,minute)
+assert not tr.calls
+rules.disabled={104,108}
+worker.household.funds.money=100
+minute+=DAY
+employment_turn(worker,career_state,minute)
+assert not tr.calls
+worker.household.funds.money=7000
+minute+=DAY
+employment_turn(worker,career_state,minute)
+assert tr.calls==[('remove',801)] and book.family['employment'][-1][2]=='quit'
+attempt='hire'
+rules.disabled=set()
+minute+=DAY
+employment_turn(worker,career_state,minute)
+assert not tr.careers
+attempt='retire'
+worker,tr,career_state,rules=applicant(99104,desk)
+worker.age=N(name='ELDER')
+rules.disabled={108}
+employment_turn(worker,career_state,minute)
+assert not tr.calls
+rules.disabled={104,107}
+minute+=DAY
+employment_turn(worker,career_state,minute)
+assert tr.retirement.uid==800 and book.family['employment'][-1][2]=='retire'
+minute+=10*DAY
+employment_turn(worker,career_state,minute)
+career_state['activity']='paint'
+job_day(worker,career_state,minute)
+assert tr.calls==[('retire',800)] and worker.household.funds.money==7000
+worker,tr,career_state,rules=applicant(99105,paint)
+attempt='switch'
+for owner,key in ((tr,'has_custom_career'),(tr,'currently_at_work'),(worker,'is_pregnant'),
+                  (worker.household,'is_player_household'),(tr.careers[801],'is_work_time')):
+    setattr(owner,key,True)
+    assert not work_ready(worker)
+    setattr(owner,key,False)
+worker.story_progression_tracker.current_arcs=(1,)
+employment_turn(worker,career_state,minute)
+assert not tr.calls
+worker.story_progression_tracker.current_arcs=()
+tr.careers[802]=medical(worker)
+assert not work_ready(worker)
+del tr.careers[801]
+assert not work_ready(worker)
+rank_seed=previous_seed
+# Without forced outcomes, adults can actually find jobs over normal scheduled days.
+candidates=[applicant(99200+i) for i in range(12)]
+for day_index in range(14):
+    minute+=DAY
+    for citizen,track,life,perm in candidates:
+        perm.disabled={107}
+        employment_turn(citizen,life,minute)
+assert sum(bool(t.careers) for p,t,s0,r0 in candidates)>=6
+assert all(len(t.calls)<=1 for p,t,s0,r0 in candidates)
+messages.clear()
+cmds['ts2social.careers']('99104')
+assert any('пенсию' in m for m in messages),messages
+service.cb()
+assert book.status=='saved'
+manager=Population()
+z=object()
+clock()
+assert book.status=='loaded' and any(row[2]=='retire' for row in book.family['employment']),(book.status,last_error)
+assert stats['errors']==0,last_error
+print('Native hire, switch, rejection, recovery, resignation, pension, story gates, protected jobs and reload OK')

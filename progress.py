@@ -85,9 +85,10 @@ def paid_job(info):
         return job
 
 def job_day(info,s,now):
-    if age_name(info) not in ADULTS:return
+    if age_name(info) not in ADULTS or getattr(info.career_tracker,'retirement',None) is not None:return
     day=now//1440
     if s.get('workDay',-1)>=day or now%1440<480:return
+    if getattr(info.career_tracker,'has_custom_career',False):return
     careers=getattr(getattr(info,'career_tracker',None),'careers',{}) or {}
     if any(pack_job(job) for job in careers.values()):return
     job=paid_job(info)
@@ -174,6 +175,7 @@ def apply_progress(info,s,now):
     s['effectPeriod']=now//360
     guard_effect(practice,info,s)
     guard_effect(friendship,info,s,now)
+    if away(info):guard_effect(employment_turn,info,s,now)
     if away(info):guard_effect(job_day,info,s,now)
 
 def family_members(info):

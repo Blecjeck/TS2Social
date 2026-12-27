@@ -6,7 +6,7 @@ minute+=30*DAY
 sys.modules['sims4.resources'].Types.USER_INTERFACE_INFO=77
 previous_manager=services.get_instance_manager
 ui={i:type('StoryProgressionRuleDisplayInfo_'+name,(),{'guid64':i}) for i,name in enumerate(
-    ('FriendshipUpdate','RomanceUpdate','HaveChild','JoinCareer','MoveIn','MoveOut','AdoptChild'),101)}
+    ('FriendshipUpdate','RomanceUpdate','HaveChild','JoinCareer','MoveIn','MoveOut','QuitCareer','Retire','AdoptChild'),101)}
 services.get_instance_manager=lambda t:N(types=ui) if t==77 else previous_manager(t)
 manager.get_all=lambda:population
 aa,bb,cc=[make_info(i) for i in (98101,98102,98103)]
@@ -20,7 +20,7 @@ for p in (aa,bb,cc):
     p.is_pregnant=False
 ra=aa.household.story_progression_rule_set
 rb=bb.household.story_progression_rule_set
-assert [story_resource(k).guid64 for k in STORY_RULES]==list(range(101,107))
+assert [story_resource(k).guid64 for k in STORY_RULES]==list(range(101,109))
 assert story_allow(None,aa,bb)
 native_service.story_progression_enabled=False
 state=dict(activity='paint',met=0)
@@ -101,7 +101,7 @@ for d in range(6,11):job_day(aa,state,(minute//DAY+d)*DAY+600)
 assert worker_job.user_level==2
 messages.clear()
 cmds['ts2social.stories']('98101')
-assert any('6/6' in line for line in messages),messages
+assert any('8/8' in line for line in messages),messages
 services.get_story_progression_service=lambda:None
 assert not story_allow(None,aa)
 services.get_story_progression_service=lambda:native_service
@@ -110,4 +110,4 @@ story_lookup_time=None
 del ui[102]
 assert not story_allow('romance',aa) and story_allow('friends',aa)
 assert stats['errors']==0,last_error
-print('Neighborhood Stories: 6 independent live rules, paired consent, active and recent arcs, pay, moves and fail-closed checks OK')
+print('Neighborhood Stories: 8 independent live rules, paired consent, active and recent arcs, pay, moves and fail-closed checks OK')
