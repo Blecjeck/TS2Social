@@ -183,6 +183,7 @@ report['channels']=dict(channels)
 report['profiles']={tag:{k:round(v/max(map(abs,row.values())),4) for k,v in row.items() if v}
                     for tag,row in profiles.items() if any(row.values())}
 exec(pathlib.Path('extract_life.py').read_text())
+exec(pathlib.Path('extract_events.py').read_text())
 print(counts,roles,len(motives),len(pet),len(goals),len(edges))
 pathlib.Path('coverage.json').write_text(json.dumps(report,indent=2,sort_keys=True))
 pathlib.Path('tuning.txt').write_text(repr(dict(report,counts=dict(counts))))

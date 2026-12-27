@@ -28,6 +28,7 @@ def family_news(k,a,b,now):
     news=book.family.setdefault('news',[])
     news.append([now,k,a.sim_id,b.sim_id])
     del news[:-40]
+    guard_effect(family_event,k,a,b,now)
 
 def family_ready(info):
     return bool(info and age_name(info) in ADULTS and away(info) and info.household

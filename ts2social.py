@@ -42,6 +42,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # FAMILY_CODE
 # HOUSING_CODE
 # CARE_CODE
+# EVENT_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -99,7 +100,7 @@ ASPIRATIONS={
     'fortune':('fortune','wealth','business','rich'),
     'pleasureseeker':('pleasure','party','fun','playful','goofball'),
     'growup':('child','growup')}
-def profile(info,names):
+def aspiration_key(info,names):
     age=normalize(str(getattr(getattr(info,'age',None),'name','')))
     if age=='youngadult':age='adult'
     aspiration=getattr(info,'primary_aspiration',None)
@@ -110,6 +111,12 @@ def profile(info,names):
                        if any(key in source for key in keys)), '')
         if category:break
     if not category and age=='child':category='growup'
+    return category
+
+def profile(info,names):
+    age=age_name(info)
+    if age=='youngadult':age='adult'
+    category=aspiration_key(info,names)
     rows=TUNING['profiles']
     return rows.get('age_'+age,{}),rows.get('aspiration_'+category,{})
 
@@ -148,6 +155,10 @@ def action_kind(name):
     if any(x in key for x in ('baby','infant','toddler')) and any(x in key for x in
             ('givebath','giveabath','bathe','feed','cuddle','changediaper','puttobed','puttosleep','readtosleep')):
         return 'toddler' if 'toddler' in key else 'baby'
+    if 'askondate' in key or 'askoutondate' in key:return 'askdate'
+    if 'tickle' in key:return 'tickle'
+    if 'singkaraoke' in key or 'singduet' in key:return 'sing'
+    if 'drinkjuice' in key:return 'drink'
     if 'social' in key or 'sim_' in name:
         for kind,words in (
           ('apology',('apolog','askforforgiveness','makespeace')),
@@ -316,7 +327,7 @@ def factor(sim,k,target,now):
             if partner and prev in FRIENDLY and k in FRIENDLY:
                 weight*=1.09
                 break
-    weight*=personal_factor(info,k,now,bonds.get(partner,(100,''))[0])
+    weight*=personal_factor(info,k,now,bonds.get(partner,(100,''))[0],partner)
     return bound_decision(k,weight,values,decision)
 
 def install():
@@ -382,7 +393,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.11 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.12 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -399,6 +410,16 @@ def install():
         out(' '.join('{}={}'.format(k,v) for k,v in trace.items()))
         if examples:out(' | '.join('{}={}'.format(k,v) for k,v in examples.items()))
         if last_error:out(last_error)
+
+    @commands.Command('ts2social.tree',command_type=commands.CommandType.Live)
+    def show_tree(suffix:str='',_connection=None):
+        out=commands.CheatOutput(_connection)
+        if not enabled:return out('TS2 Social OFF')
+        now=clock()
+        for sim in services.sim_info_manager().instanced_sims_gen():
+            if eligible_life(sim.sim_info) and str(sim.sim_info.sim_id).endswith(suffix):
+                return report_tree(out,sim.sim_info,now)
+        out('Нет подходящего NPC на участке')
 
     @commands.Command('ts2social.life',command_type=commands.CommandType.Live)
     def show_life(_connection=None):

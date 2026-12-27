@@ -143,19 +143,31 @@ def decay(s,now):
 def check_life(info,state,now):
     if now-state['checked']<360:return
     state['checked']=now
+    guard_effect(observe_events,info,state,now)
     observe_milestones(info,state,now)
-    if 'lostfriend' in state['fears'] or 'enemy' in state['fears']:
+    if 'lostfriend' in state['fears'] or 'enemy' in state['fears'] or any(k in state['wants'] for k in ('friend','bestfriend','love')) or 'lostlove' in state['fears']:
         prev=state.get('relations',{})
         new={}
+        lovers=[]
         for peer in contacts(info):
             sid=str(peer.sim_id)
-            score=round(info.relationship_tracker.get_relationship_score(peer.sim_id))
+            score=round(info.relationship_tracker.get_relationship_score(peer.sim_id) or 0)
             old=prev.get(sid,score)
-            if old>=80 and score<80:fright(info,'lostfriend',now)
-            if old>-50 and score<=-50:fright(info,'enemy',now)
+            if old>=80 and score<80:fright(info,'lostfriend',now,peer.sim_id)
+            if old>-50 and score<=-50:fright(info,'enemy',now,peer.sim_id)
+            if old<50<=score:fulfill(info,'friend',now,peer.sim_id)
+            if old<80<=score:fulfill(info,'bestfriend',now,peer.sim_id)
+            if any(label(bit) in ('romanticcombo_lovers','romanticcombo_sweethearts')
+                   for bit in info.relationship_tracker.get_all_bits(peer.sim_id) or ()):
+                lovers.append(sid)
+                if 'lovers' in state and sid not in state['lovers']:fulfill(info,'love',now,peer.sim_id)
+            elif sid in state.get('lovers',()):fright(info,'lostlove',now,peer.sim_id)
             new[sid]=score
         state['relations']=new
-    else:state.pop('relations',None)
+        state['lovers']=lovers
+    else:
+        state.pop('relations',None)
+        state.pop('lovers',None)
     if state['done']:return
     p,total=actual_progress(info,state['goal'])
     state['progress'],state['target']=p,total
@@ -173,11 +185,15 @@ def refill(info,s,now,traits=None):
     for field in ('wants','fears'):
         for k,t in list(s[field].items()):
             if t<=now:del s[field][k]
+    trim_branches(s)
+    process_timers(info,s,now)
     if len(s['wants'])>=4 and len(s['fears'])>=3:return
     names,axes=read_traits(info)
     if traits is None:traits=axes
     ages,asp=profile(info,names)
-    pool=HOBBIES+SOCIAL_WANTS+['swim','fish','photo','bath','nap','repair','petcare']
+    pool=HOBBIES+SOCIAL_WANTS+['swim','fish','photo','bath','nap','repair','petcare',
+                             'invite','tickle','sing','stargaze','greet','skillup','eat','study']
+    if getattr(getattr(info,'career_tracker',None),'careers',{}) and age_name(info) in ADULTS:pool+=['income','promotion']
     age=age_name(info)
     if age in ('child','teen'):pool+=['homework']
     if age not in ('child','teen'):pool+=['flirt','kiss']
@@ -192,9 +208,9 @@ def refill(info,s,now,traits=None):
     for k in sorted(pool,key=rank,reverse=True):
         if len(s['wants'])>=4:break
         if k in s['wants'] or k==s['last'] or TUNING['goals'].get(k,[0])[0]<=0:continue
-        hours=max(3,min(72,TUNING['hours'].get(k,24)))
+        hours=EVENT_BASE[k][1] if k in EVENT_BASE else max(3,min(72,TUNING['hours'].get(k,24)))
         s['wants'][k]=now+hours*60
-    fears=[k for k in COSTS if age not in ('child','teen') or k not in ('betrayal','kissreject')]
+    fears=[k for k in COSTS if possible_event(info,k) and k not in ('deathfear','familydeath','petdeath')]
     def dread(k):
         bias=0.45 if k=='betrayal' and 'jealous' in traits else 0
         if k in ('lostfriend','enemy') and s['goal']=='friends':bias+=0.32
@@ -203,7 +219,7 @@ def refill(info,s,now,traits=None):
     for k in sorted(fears,key=dread,reverse=True):
         if len(s['fears'])>=3:break
         if k in s['fears'] or k==s['lastFear']:continue
-        s['fears'][k]=now+24*60
+        s['fears'][k]=now+EVENT_BASE.get(k,(0,24))[1]*60
     s['roll']+=1
 
 def personal(info,now):
@@ -223,6 +239,9 @@ def personal(info,now):
             s['checked']=-360
         s['wants'].clear()
         s['fears'].clear()
+        s.pop('nextFear',None)
+        s.update(branches={},timers=[],treeLast=['',0,-1440])
+        tree_event(info,s,{'teen':'teenstage','youngadult':'adultstage','elder':'elderstage'}.get(s['age']),0,now)
     if now!=s['stamp'] or not s['wants'] or not s['fears']:
         decay(s,now)
         s['stamp']=now
@@ -240,48 +259,36 @@ def restore_lives(data,now):
         valid[key]=s
     return valid
 
-def fulfill(info,k,now):
-    s=personal(info,now)
-    if not s or k not in s['wants']:return
-    del s['wants'][k]
-    s['last']=k
-    s['completed']+=1
-    add_points(s,TUNING['goals'][k][0])
-    LIFE_STATS['fulfilled']+=1
-    refill(info,s,now)
+def fulfill(info,k,now,peer=0):
+    if k not in COSTS:resolve_event(info,k,now,peer)
 
-def fright(info,k,now):
-    s=personal(info,now)
-    if not s or k not in s['fears']:return
-    del s['fears'][k]
-    s['lastFear']=k
-    s['scares']+=1
-    add_points(s,COSTS[k])
-    LIFE_STATS['feared']+=1
-    refill(info,s,now)
+def fright(info,k,now,peer=0):
+    if k in COSTS:resolve_event(info,k,now,peer)
 
 def lived_event(actor,other,k,name,now):
-    if not k and 'reject' not in name and 'decline' not in name:return
+    peer=getattr(other,'sim_id',0)
     if 'reject' in name or 'decline' in name:
-        for stem,event in [('kiss','kissreject'),('hug','hugreject'),('gift','giftreject'),('invit','rejection')]:
-            if stem in name:fright(actor,event,now)
+        if 'propos' in name:event='engagereject'
+        elif 'date' in name:event='datereject'
+        else:event=REJECTS.get(k)
+        if event:fright(actor,event,now,peer)
         return
+    if not k:return
     if other and getattr(other,'is_npc',False):
-        if k=='irritate':fright(other,'shouting' if 'yell' in name else 'insult',now)
-        if k=='fight' and ('slap' in name or 'shove' in name):fright(other,'attack',now)
-        if k=='prank':fright(other,'prank',now)
-    fulfill(actor,k,now)
-
-def personal_factor(info,k,now,idx):
+        if k=='irritate':fright(other,'shouting' if 'yell' in name else 'insult',now,actor.sim_id)
+        if k=='fight' and ('slap' in name or 'shove' in name):fright(other,'attack',now,actor.sim_id)
+        if k=='prank':fright(other,'prank',now,actor.sim_id)
+    fulfill(actor,k,now,peer)
+def personal_factor(info,k,now,idx,peer=0):
     if previewing:return 1
     s=personal(info,now)
     if not s:return 1
     mult=1.0
     if not s['done'] and k in PATHS[s['goal']]:mult*=1.12
-    if k in s['wants']:
+    if k in s['wants'] and s.get('branches',{}).get(k,[0,0])[1] in (0,peer):
         stats['goals']+=1
-        mult*=1.24+min(0.16,TUNING['goals'][k][0]/10000)
-    if any(RISK.get(x)==k for x in s['fears']) and (k in HOSTILE or idx<130):
+        mult*=1.24+min(0.16,s.get('branches',{}).get(k,EVENT_BASE.get(k,TUNING['goals'][k]))[0]/10000)
+    if any(RISK.get(x)==k and s.get('branches',{}).get(x,[0,0])[1] in (0,peer) for x in s['fears']) and (k in HOSTILE or idx<130):
         mult*=0.78
     if s['points']<thresholds(s['age'])['neutral'] and k in ('talk','comfort','apology'):mult*=1.1
     if s['points']>=thresholds(s['age'])['gold'] and k in ('greet','entertain','appreciate'):mult*=1.08
@@ -299,7 +306,9 @@ def background_one(info,now):
     s['period']=period
     s['met']=0
     active=[k for k in s['wants'] if k in HOBBIES or k=='homework']
-    wants_contact=any(k in SOCIAL_WANTS for k in s['wants'])
+    desired={entry[1] for key,entry in s.get('branches',{}).items()
+             if key in s['wants'] and key in ('friend','bestfriend','talk','entertain','appreciate') and entry[1]}
+    wants_contact=bool(desired) or any(k in SOCIAL_WANTS for k in s['wants'])
     drive=0.2+0.28*wants_contact+0.18*(s['goal']=='friends')
     _,traits=read_traits(info)
     values=read_motives(info)
@@ -312,16 +321,18 @@ def background_one(info,now):
             if not away(peer) or peer.sim_id==info.sim_id:continue
             friendship=info.relationship_tracker.get_relationship_score(peer.sim_id)
             if friendship is None or friendship<=0:continue
-            if friendship<RULES['contact_levels'][1] and (info.sim_id,peer.sim_id) not in book.rows:continue
+            if friendship<RULES['contact_levels'][1] and (info.sim_id,peer.sim_id) not in book.rows and peer.sim_id not in desired:continue
             anger,_,jealous,last=book.feelings(info.sim_id,peer.sim_id,now)
             reverse=book.feelings(peer.sim_id,info.sim_id,now)
             if anger or jealous or reverse[0] or reverse[2] or (last is not None and last<360):continue
             options.append(peer)
             if friendship>=RULES['contact_levels'][0]:options.append(peer)
-            if len(options)>=12:break
+            if len(options)>=12 and not desired:break
         if options:
+            options=[peer for peer in options if peer.sim_id in desired] or options
             peer=options[(info.sim_id+period)%len(options)]
-            k=next((item for item in s['wants'] if item in ('talk','entertain','appreciate')),'talk')
+            k=next((item for item in s['wants'] if item in ('talk','entertain','appreciate')
+                    and s.get('branches',{}).get(item,[0,0])[1] in (0,peer.sim_id)),'talk')
             s['activity']=k
             s['met']=peer.sim_id
             book.add(info.sim_id,peer.sim_id,now,'awaycontact',50)
@@ -336,7 +347,7 @@ def background_one(info,now):
         s['activity']=choose_pastime(info,pool,period,(values,decision),s.get('activity'))
     if changes_enabled:apply_progress(info,s,now)
     if changes_enabled and family_enabled:guard_effect(family_turn,info,now)
-    fulfill(info,s['activity'],now)
+    fulfill(info,s['activity'],now,s['met'])
     LIFE_STATS['away']+=1
 
 def background_tick(handle):
@@ -352,7 +363,9 @@ def background_tick(handle):
         except Exception as exc:error(exc)
         for info in people:
             try:
-                if info.sim_id%6!=now//60%6 or not eligible_life(info):continue
+                if not eligible_life(info):continue
+                hourly_events(info,now)
+                if info.sim_id%6!=now//60%6:continue
                 if info.is_instanced():
                     check_life(info,personal(info,now),now)
                 else:background_one(info,now)
@@ -417,8 +430,8 @@ def display_name(info):
 def describe_life(out,info,s):
     out('{} | {} {}/{} | {} ({} очк.){}'.format(display_name(info),localized_term(s['goal']),
         s['progress'],s['target'],localized_term(level(s)),s['points'],' | цель достигнута' if s['done'] else ''))
-    out('Желания — '+', '.join(localized_term(k) for k in s['wants']))
-    out('Страхи — '+', '.join(localized_term(k) for k in s['fears']))
+    out('Желания — '+', '.join(event_title(s,k) for k in s['wants']))
+    out('Страхи — '+', '.join(event_title(s,k) for k in s['fears']))
     out('Исполнено {} | сбывшиеся страхи {} | последнее занятие вне участка — {}'.format(
         s['completed'],s['scares'],localized_term(s['activity'])))
 

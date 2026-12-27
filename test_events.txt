@@ -1,0 +1,77 @@
+# Real extracted edges, synthetic sims. Use only journal fixtures.
+assert len(COSTS)>=35 and TUNING['counts']['delayed_links']>0
+assert all((row[1]<0)==(row[0] in COSTS) for rows in EVENT_RULES.values() for row in rows)
+assert all(k in WORDS for k in EVENT_BASE),set(EVENT_BASE)-set(WORDS)
+kid=make_info(71101)
+peer=make_info(71102)
+kid.age=N(name='CHILD')
+kid.relationship_tracker.get_relationship_score=lambda sid:0
+services.sim_info_manager=lambda:manager
+manager.instanced_sims_gen=lambda:[N(sim_info=kid)]
+minute+=DAY
+state=personal(kid,minute)
+
+state.update(wants={k:minute+1440 for k in ('play','read','chess','tv')},goal='skills',points=100,last='',lastFear='',branches={},timers=[],treeLast=['childstage',0,minute-60])
+fulfill(kid,'greet',minute,peer.sim_id)
+linked=[k for k in state['wants'] if state['branches'].get(k,[0,0])[1]==peer.sim_id]
+assert linked,state['branches']
+item=linked[0]
+points=state['branches'][item][0]
+assert points>0 and state['branches'][item][2]=='greet'
+assert any(t[4]==6 for t in state['timers'])
+fulfill(kid,item,minute,peer.sim_id+1)
+assert state['points']==100 and item in state['wants']
+service.cb()
+assert book.status=='saved'
+manager2=Population()
+manager2.get=manager.get
+manager=manager2
+z=object()
+clock()
+state=book.lives[str(kid.sim_id)]
+assert state['branches'][item][1]==peer.sim_id
+assert state['timers']
+fulfill(kid,item,minute,peer.sim_id)
+assert state['points']==min(100+points,thresholds('child')['perfect']) and item not in state['wants']
+assert all(not possible_event(kid,k) for k in ADULT_EVENTS)
+state.update(wants={'talk':minute+1200,'chess':minute+1200,'tv':minute+1200,'hug':minute+1200},
+             branches={},timers=[],last='',lastFear='')
+fulfill(kid,'sleep',minute)
+assert any(t[4]==6 for t in state['timers'])
+personal(kid,minute+359)
+assert any(t[4]==6 for t in state['timers'])
+personal(kid,minute+360)
+assert not any(t[4]==6 for t in state['timers'])
+assert any(v[2]=='sleep' and v[3]==minute+360 for v in state['branches'].values()),state['branches']
+minute+=DAY
+parent=make_info(72201)
+parent.primary_aspiration=obj('Track_Family')
+parent.spouse_sim_id=peer.sim_id
+parent.relationship_tracker.get_relationship_score=lambda sid:50
+s=personal(parent,minute)
+s.update(goal='family',last='',lastFear='',treeLast=['engaged',peer.sim_id,minute-120])
+fulfill(parent,'wedding',minute,peer.sim_id)
+assert s['branches']['birth'][0]==8000 and s['wants']['birth']==minute+1000*60,s
+assert any(k in s['branches'] for k in ('divorcefear','betrayal'))
+messages=[]
+commands.CheatOutput=lambda c:messages.append
+manager.instanced_sims_gen=lambda:[N(sim_info=parent)]
+cmds['ts2social.tree']('2201')
+assert any('+8000' in line for line in messages)
+parent.spouse_sim_id=0
+clear_invalid(parent,s,minute,peer.sim_id)
+assert 'birth' not in s['wants'] and 'divorcefear' not in s['fears']
+assert all(t[2]!=peer.sim_id for t in s['timers'])
+assert len(s['wants'])==4 and len(s['fears'])==3
+s.update(branches={},wants={'flirt':minute+360,'read':minute+360,'hug':minute+360,'tv':minute+360},
+         fears={'flirtreject':minute+360,'attack':minute+360,'insult':minute+360},points=3200)
+prior=s['completed']
+lived_event(parent,peer,'flirt','mixer_social_flirt_rejected',minute)
+assert s['completed']==prior and s['points']==3200+COSTS['flirtreject']
+assert 'flirtreject' not in s['fears']
+parent.age=N(name='ELDER')
+personal(parent,minute+5)
+assert not any(t[1]=='flirtreject' for t in s['timers'])
+assert TUNING['goals']['paint'][0]>0
+assert not stats['errors'],last_error
+print('Real event transitions, inherited Sim, points, rollback-safe save, six-hour timer, family wedding OK')

@@ -87,6 +87,7 @@ def job_day(info,s,now):
     funds.add(amount,Consts_pb2.TELEMETRY_MONEY_CAREER,sim=None,count_as_earnings=True)
     gained=funds.money-before
     verified('simoleons',info,before,funds.money,gained)
+    if gained>0:fulfill(info,'income',now)
     if not job or gained<=0:return
     ident=str(job.guid64)
     old=job.user_level
@@ -99,7 +100,11 @@ def job_day(info,s,now):
     if not away(info):return
     job.promote(levels_to_promote=1,allow_branch_popup_for_npc=False)
     verified('promotions',info,old,job.user_level)
-    if job.user_level>old:s.update(shifts=0,jobLevel=job.user_level)
+    if job.user_level>old:
+        s.update(shifts=0,jobLevel=job.user_level)
+        if 'observed' in s:s['observed']['jobs'][ident]=job.user_level
+        fulfill(info,'promotion',now)
+        if job.user_level>=10:fulfill(info,'worktop',now)
 
 def friendship(info,s,now):
     if not s['met']:return
@@ -250,19 +255,29 @@ def event_result(event):
     now=clock()
     token=str(getattr(event,'id',0))+'-'+str(now//60)
     gold=False
-    if date:
+    if date or party:
         from situations.situation_types import SituationMedal
-        gold=event.get_level_data(event.get_level()).medal==SituationMedal.GOLD
+        medal=event.get_level_data(event.get_level()).medal if hasattr(event,'get_level_data') else None
+        gold=medal==SituationMedal.GOLD
     for sid,person in people.items():
         if age_name(person) not in ADULTS:continue
         s=personal(person,now)
         if not s:continue
         if date:
             peer=next(x for x in people if x!=sid)
+            fulfill(person,'date',now,peer)
+            if gold:fulfill(person,'dreamdate',now,peer)
+            elif medal==0:fright(person,'bad_date',now,peer)
             s.setdefault('dates',{})[str(peer)]=1
             if gold:s.setdefault('goldDates',{})[token]=1
         elif sid!=guest.host_sim_id:
             s.setdefault('parties',{})[token]=1
+        else:
+            fulfill(person,'party',now)
+            fright(person,'partyfear',now)
+            if 'birthday' in name:fulfill(person,'childparty',now)
+            if gold:fulfill(person,'goodparty',now)
+            elif medal==0:fright(person,'badparty',now)
 
 def install_events():
     from situations.base_situation import BaseSituation

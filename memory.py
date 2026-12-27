@@ -166,7 +166,7 @@ def record_pair(actor,other,k,now):
             old=book.rows.get((sid,peer),())
             if not any(e=='betrayal' and now-t<RULES['anger_hours']*60 for t,e,_ in old):
                 book.add(sid,peer,now,'betrayal',high)
-                fright(owner,'betrayal',now)
+                fright(owner,'betrayal',now,peer)
         if k in ('irritate','apology') and not receiver:continue
         v=high if k=='fight' else medium if k in ('irritate','kiss','hug') else low
         book.add(sid,peer,now,k,v)
