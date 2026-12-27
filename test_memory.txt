@@ -20,7 +20,8 @@ assert book.status=='new' and service.cb
 info.trait_tracker=N(personality_traits=(obj('trait_FamilyOriented'),obj('trait_Jealous'),obj('trait_Active')))
 names,axes=read_traits(info)
 assert len(names)==3 and {'nice','active'}<=axes
-assert eligible(3,obj('emotion_idle')) is None and trace['ignored']==1
+ignored_before=trace['ignored']
+assert eligible(3,obj('emotion_idle')) is None and trace['ignored']==ignored_before+1
 for s,k in [('mixer_social_GossipAboutVideoGamePros','talk'),('mixer_social_Apologize','apology'),('mixer_social_InsultFace_targeted_mean','irritate'),('SocialGroup_Basic_SuperSocial','talk'),('mixer_social_CallOver','invite')]:
     assert action_kind(s.lower())==k,(s,k)
 base=score('mixer_social_Hug',target=target)

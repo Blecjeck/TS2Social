@@ -301,6 +301,11 @@ def background_one(info,now):
     active=[k for k in s['wants'] if k in HOBBIES or k=='homework']
     wants_contact=any(k in SOCIAL_WANTS for k in s['wants'])
     drive=0.2+0.28*wants_contact+0.18*(s['goal']=='friends')
+    _,traits=read_traits(info)
+    values=read_motives(info)
+    decision=decision_state(info,traits,values)
+    drive+=0.30*(decision[0]['outgoing']-0.5)+0.20*decision[1].get('social',0)
+    if decision[2]:drive*=0.5
     if rank_seed(info.sim_id,period,'contact')<drive:
         options=[]
         for peer in contacts(info):
@@ -328,7 +333,7 @@ def background_one(info,now):
         preferred=[k for k in PATHS[s['goal']] if k in HOBBIES]
         pool=(active if rank_seed(info.sim_id,period,'wish')<0.43 else []) or preferred or HOBBIES
         if age_name(info)=='child':pool=[k for k in pool if k in ('homework','read','tv','chess','play','game','piano','dance')] or ['play']
-        s['activity']=pool[(period+info.sim_id)%len(pool)]
+        s['activity']=choose_pastime(info,pool,period,(values,decision),s.get('activity'))
     if changes_enabled:apply_progress(info,s,now)
     if changes_enabled and family_enabled:guard_effect(family_turn,info,now)
     fulfill(info,s['activity'],now)

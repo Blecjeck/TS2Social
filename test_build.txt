@@ -6,6 +6,7 @@ src=src.replace('# PROGRESS_CODE',open('progress.py').read())
 src=src.replace('# FAMILY_CODE',open('family.py',encoding='utf-8').read())
 src=src.replace('# HOUSING_CODE',open('housing.py',encoding='utf-8').read())
 src=src.replace('# CARE_CODE',open('care.py',encoding='utf-8').read())
+src=src.replace('# DECISION_CODE',open('decisions.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 N=types.SimpleNamespace
 class Population:
@@ -148,6 +149,7 @@ cmds['ts2social.toggle']()
 assert test(-80)==[10,10,10,0]
 cmds['ts2social.toggle']()
 assert test(-80)[0]>10
+exec(open('test_decisions.txt').read())
 exec(open('test_memory.txt').read())
 assert changes_enabled
 changes_enabled=False

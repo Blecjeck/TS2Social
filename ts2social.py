@@ -35,6 +35,7 @@ ESSENTIAL = {'eat':'hunger','bladder':'bladder','sleep':'energy','nap':'energy',
 SOCIAL = set(CURVES) | {'apology','comfort','greet','gift','prank','jealous','invite'}
 HOSTILE = {'fight','irritate','prank'}
 FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
+# DECISION_CODE
 # MEMORY_CODE
 # LIFE_CODE
 # PROGRESS_CODE
@@ -82,8 +83,7 @@ def read_traits(info):
         key=normalize(name.split('trait_')[-1])
         names.append(key)
         candidates=[key,normalize(name).replace('trait','')]
-        if equipped:
-            candidates.extend(normalize(x) for x in name.split('_'))
+        candidates.extend(normalize(x) for x in name.split('_'))
         for word in candidates:
             if word in DIRECT:found.add(word)
             if word in TRAIT_MAP:
@@ -145,6 +145,9 @@ def action_kind(name):
     key = normalize(name)
     if any(x in key for x in ('debug','cheatcommand','death','emergency','rabbithole','cancelinteraction','leavenow','gohome','situationexit','emotionidle','traitidle','autonomousidle','routefailure','standidle')):
         return 'idle'
+    if any(x in key for x in ('baby','infant','toddler')) and any(x in key for x in
+            ('givebath','giveabath','bathe','feed','cuddle','changediaper','puttobed','puttosleep','readtosleep')):
+        return 'toddler' if 'toddler' in key else 'baby'
     if 'social' in key or 'sim_' in name:
         for kind,words in (
           ('apology',('apolog','askforforgiveness','makespeace')),
@@ -163,7 +166,18 @@ def action_kind(name):
     if 'videoconsole' in key:return 'game'
     if 'getleftovers' in key or 'quickmeal' in key:return 'eat'
     if 'washhands' in key:return 'hygiene'
-    if 'washdishes' in key or 'clearplates' in key:return 'clean'
+    if any(x in key for x in ('washdishes','washsingledish','clearplates','makebed','cleanupdishes')):return 'clean'
+    if 'sit' in name.lower().split('_') and 'situp' not in key:return 'sit'
+    if 'snooze' in key:return 'nap'
+    if 'daydream' in key:return 'daydream'
+    if 'stargaze' in key:return 'stargaze'
+    if any(x in key for x in ('viewart','viewpainting','viewappreciate','viewviewlooping')):return 'art'
+    if 'checkemail' in key:return 'mailcheck'
+    if 'writeindiary' in key or 'writeinjournal' in key:return 'write'
+    if 'playsoccer' in key or 'iceskate' in key:return 'exercise'
+    if 'studyforexam' in key or 'universitystudy' in key:return 'study'
+    if 'cuddle' in key and not any(x in key for x in ('baby','infant','toddler','pet','dog','cat')):return 'hug'
+    if 'takebath' in key:return 'bath'
     if 'eat' in name.lower().split('_') and 'feed' not in key: return 'eat'
     if 'nap' in name.lower().split('_'): return 'nap'
     kind=classify(name)
@@ -181,6 +195,7 @@ def clock():
     if current is not zone:
         history.clear()
         snapshots.clear()
+        candidate_log.clear()
         zone = current
         bind_memory(int(services.time_service().sim_now.absolute_minutes()))
         if getattr(current,'is_zone_running',False):
@@ -194,16 +209,6 @@ def snapshot(sim,now):
     hit=snapshots.get(sid)
     if hit and hit[0]==now: return hit[1]
     names,traits=read_traits(info)
-    values={}
-    tracker=getattr(info,'commodity_tracker',None)
-    if tracker is not None:
-        for stat in tracker:
-            if stat is None: continue
-            key=label(stat)
-            if 'motive' not in key: continue
-            for need in SLOTS.values():
-                if key.endswith('_'+need) or key.endswith('_'+need+'_pet'):
-                    values[need]=stat.get_value()
     component=getattr(sim,'autonomy_component',None)
     roles=getattr(component,'active_roles',())
     if callable(roles): roles=roles()
@@ -211,7 +216,8 @@ def snapshot(sim,now):
     buffs=[label(b) for b in getattr(sim,'buff_component',()) or ()]
     jobs+=' '+' '.join(n for n in buffs if 'role' in n)
     jealous=any(any(tag in b for tag in ('jealousy_caughtcheating','jealousy_cheatingdiscovered','jealousy_flirtyspouse','jealousy_trueenemy')) for b in buffs)
-    state=(traits,values,jobs,jealous,{},profile(info,names))
+    values=read_motives(info,buffs)
+    state=(traits,values,jobs,jealous,{},profile(info,names),decision_state(info,traits,values))
     if len(snapshots)>512:snapshots.clear()
     snapshots[sid]=(now,state)
     return state
@@ -226,6 +232,8 @@ def remember(interaction):
     if not sim.sim_info.is_npc and not getattr(target,'is_npc',False):return
     now=clock()
     sid=sim.sim_info.sim_id
+    snapshots.pop(sid,None)
+    if target:snapshots.pop(target.sim_id,None)
     guard_effect(observe_interaction,sim.sim_info,target,name,now,interaction)
     try:lived_event(sim.sim_info,target,k,name,now)
     except Exception as exc:error(exc)
@@ -242,7 +250,7 @@ def factor(sim,k,target,now):
     info=sim.sim_info
     human=info.is_human
     if not human and not info.is_pet:return 1
-    traits,values,jobs,jealous,bonds,profiles=snapshot(sim,now)
+    traits,values,jobs,jealous,bonds,profiles,decision=snapshot(sim,now)
     for job,tasks in TUNING['roles'].items():
         if k in tasks and job in jobs:
             stats['jobs']+=1
@@ -253,25 +261,13 @@ def factor(sim,k,target,now):
         if strength is None:return 1
         stats['pets']+=1
         return 1+strength/400
-    ad=TUNING['ads'].get(k)
-    weight=1.0
+    weight=decision_weight(k,values,decision)
+    weight*=routine_multiplier(info.sim_id,k,now,decision[0])
+    if any(need in values for need in OFFERS.get(k,())):stats['needs']+=1
     for trait in traits:weight*=DIRECT.get(trait,{}).get(k,1.0)
-    if k=='hygiene':
-        return 1+max(0,min(1,(40-values.get('hygiene',40))/120))*0.18
-    need=ESSENTIAL.get(k)
-    if ad:
-        _,slot,base,delta,trait=ad
-        if not need and slot in (14,15):need=SLOTS[slot]
-        affinity=1.0 if TRAITS[trait] in traits else 0.5
-        strength=max(0,min(100,base+delta*affinity))
-        if affinity==1:weight+=min(0.18,max(0,delta)/200)
-        if need and need in values:
-            stats['needs']+=1
-            deficit=max(0,min(1,(40-values[need])/120))
-            weight+=deficit*strength/110
     if k in ESSENTIAL:
         if k in ('nap','bath'):weight*=personal_factor(info,k,now,100)
-        return min(1.85,weight)
+        return bound_decision(k,weight,values,decision)
     age_bias,goal_bias=(row.get(k,0) for row in profiles)
     if age_bias or goal_bias:
         trace['profiles']+=1
@@ -321,7 +317,7 @@ def factor(sim,k,target,now):
                 weight*=1.09
                 break
     weight*=personal_factor(info,k,now,bonds.get(partner,(100,''))[0])
-    return max(0.5,min(1.85,weight))
+    return bound_decision(k,weight,values,decision)
 
 def install():
     mix=_MixerAutonomy._create_and_score_mixers
@@ -344,6 +340,7 @@ def install():
                     k=eligible(score,action)
                     if k:
                         mult=factor(sim,k,aop.target,now)
+                        record_candidate(sim,k,score,mult,now)
                         if mult!=1:
                             scores[action]=(score*mult,aop)
                             changed(k,mult)
@@ -362,7 +359,9 @@ def install():
                 stats['full']+=1
                 k=eligible(score,interaction.affordance)
                 if k:
-                    mult=factor(sim,k,interaction.target,clock())
+                    now=clock()
+                    mult=factor(sim,k,interaction.target,now)
+                    record_candidate(sim,k,score,mult,now)
                     if mult!=1:
                         changed(k,mult)
                         return score*mult,part
@@ -383,7 +382,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.10 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.11 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -502,7 +501,17 @@ def install():
         enabled=not enabled
         history.clear()
         snapshots.clear()
+        candidate_log.clear()
         status(_connection)
+
+    @commands.Command('ts2social.decisions',command_type=commands.CommandType.Live)
+    def decisions(suffix:str='',_connection=None):
+        out=commands.CheatOutput(_connection)
+        now=clock()
+        sims=[s for s in services.sim_info_manager().instanced_sims_gen()
+              if s.sim_info.is_npc and s.sim_info.is_human and str(s.sim_info.sim_id).endswith(suffix)]
+        if not sims:out('Нет подходящего NPC на участке')
+        for sim in sims[:2]:decision_report(sim,now,out)
 
     @commands.Command('ts2social.probe',command_type=commands.CommandType.Live)
     def probe(_connection=None):
@@ -518,7 +527,7 @@ def install():
                 return
             other=next((s for s in sims if s is not sim and s.sim_info.is_human),None)
             now=clock()
-            traits,values,jobs,jealous,bonds,rows=snapshot(sim,now)
+            traits,values,jobs,jealous,bonds,rows,decision=snapshot(sim,now)
             names,axes=read_traits(sim.sim_info)
             out('Traits: {} -> {}'.format(', '.join(names[:8]) or 'none',', '.join(sorted(axes)) or 'unmapped'))
             out('Preview only | traits={} motives={} ageProfile={} aspirationProfile={}'.format(

@@ -1,0 +1,78 @@
+assert TUNING['distress']==(-60,-70,-80,-99)
+assert [distress(x) for x in (-59,-60,-69,-70,-80,-98,-99)]==[0,1,1,2,3,3,4]
+assert all(abs(temperament(N(sim_id=21),{'neat'})[a]+temperament(N(sim_id=21),{'neat'})[b]-1)<1e-8 for a,b in AXES)
+def scenario(traits=(),buffs=(),**motives):
+    i=actor()
+    i.get_traits=lambda:[obj('trait_'+t) for t in traits]
+    m._sim.buff_component=[obj(t)() for t in buffs]
+    for key,val in motives.items():
+        stat=obj('motive_'+key)()
+        stat.get_value=lambda val=val:val
+        i.commodity_tracker.append(stat)
+    return i
+def compare(kind,high,low):
+    scenario([high])
+    better=score(kind)
+    scenario([low])
+    assert better>score(kind),(kind,high,low)
+for row in [('Clean','Neat','Slob'),('Dance','Active','Lazy'),('Chess','Bookworm','Goofball'),
+            ('talk','Outgoing','Loner'),('Hug','Good','Mean')]:compare(*row)
+for first,second in [('hunger','energy'),('bladder','hunger'),('energy','hygiene'),('hygiene','bladder')]:
+    options={'hunger':'food_Eat','bladder':'toilet_Use','energy':'bed_Sleep','hygiene':'takeShower'}
+    scenario(**{first:-92,second:-70,'fun':-100})
+    assert score(options[first])>score(options[second])>score('TV_Watch'),(first,second)
+scenario(hunger=95)
+assert score('food_Eat')<10
+scenario(hunger=-95)
+assert score('food_Eat')>score('cook')
+scenario(['Glutton'],energy=-90,hunger=-85)
+history[10]=[(minute,'cook',None)]
+assert score('bed_Sleep')>score('food_Eat')
+for key in ('energy','hunger','hygiene','bladder'):
+    scores=[]
+    for value in (90,20,-20,-59,-60,-70,-80,-99):
+        scenario(**{key:value})
+        scores.append(score(options[key]))
+    assert scores==sorted(scores),(key,scores)
+scenario(energy=-95)
+assert score('bed_Sleep')>score('Nap')>score('drinkcoffee')
+scenario(hygiene=-50)
+plain=score('TakeBath')
+scenario(buffs=['Buff_WakeupUncomfortable'],hygiene=-50)
+assert score('TakeBath')>plain and score('Chair_Sit')>10
+scenario()
+plain=score('Clean')
+scenario(buffs=['Buff_Environment_Negative_UnpleasantSurroundings'])
+assert score('Clean')>plain
+scenario(fun=-75)
+solo=score('play')
+scenario(fun=-75,social=-75)
+assert score('play')>solo
+assert 'hunger' not in OFFERS['baby'] and 'bladder' not in OFFERS['play']
+assert action_kind('sim_daydream')=='daydream' and action_kind('solo_stargaze')=='stargaze'
+assert action_kind('view_appreciate')=='art'
+assert action_kind('baby_cuddle')=='baby' and action_kind('toddler_givebath')=='toddler'
+person=scenario(['Active'])
+opts=['exercise','tv']
+def exercise_count(axis):
+    state=decision_state(person,{axis},{})
+    return sum(choose_pastime(person,opts,i,({},state),'')=='exercise' for i in range(200))
+assert exercise_count('active')>exercise_count('lazy')
+print('Exercise vs TV, 200 trials: active',exercise_count('active'),'lazy',exercise_count('lazy'))
+scenario(['Neat'],hygiene=0)
+plain=score('sink_washHands')
+history[10]=[(minute,'bladder',None)]
+assert score('sink_washHands')>plain
+minute+=46
+assert score('sink_washHands')==plain
+assert score('emergency_fire')==10
+assert score('sleep',0)==0
+assert action_kind('sink_washsingledish')=='clean'
+messages=[]
+commands.CheatOutput=lambda c:messages.append
+services.sim_info_manager=lambda:N(instanced_sims_gen=lambda:[m._sim])
+cmds['ts2social.decisions']('10')
+assert any('hygiene' in msg and '10.00' in msg for msg in messages),messages
+commands.CheatOutput=lambda c:print
+assert not stats['errors'],last_error
+print('Decisions: 5 opposing axes, 4 distress levels, need conflicts, secondary benefits and diagnostics OK')

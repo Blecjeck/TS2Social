@@ -46,25 +46,38 @@ from mapping import classify,normalize
 import statistics,json
 exec(pathlib.Path('tables.py').read_text())
 ads=collections.defaultdict(list)
+offers=collections.defaultdict(collections.Counter)
+extra_offers={'sit':'sit','snooze':'nap','makebed':'clean','washhands':'hygiene',
+              'putawayallbooks':'clean','takebath':'bath','servesnack':'cook',
+              'readtoyoungster':'toddler','jumponbed':'play','cuddle':'hug',
+              'takebubblebath':'bath','haveasolosnack':'eat','orderfood':'eat',
+              'watchmovie':'tv','workout':'exercise','putaway':'clean',
+              'daydream':'daydream','view':'art','bereadto':'read','writeindiary':'write',
+              'collegeresearch':'study','dispose':'clean','stuffface':'eat','skate':'exercise',
+              'playsoccer':'exercise','asktojoin':'invite','jugglebottles':'play',
+              'fishusing':'fish','feedfish':'petcare','stargaze':'stargaze','checkemail':'mailcheck'}
 pets=collections.defaultdict(list)
 counts=collections.Counter()
 for v,label,(human,animal) in tables():
  counts['labels']+=1
  if label.startswith(('!','*','?')) or 'debug' in label.lower():continue
- kind=classify(label)
+ original=classify(label)
+ kind=extra_offers.get(normalize(label),original)
  if not kind:continue
  for row in human:
   for slot,triplet in enumerate(row):
    trait,base,delta=triplet if v>=84 else (triplet[2],triplet[0],triplet[1])
    if label=='Use' and slot!=9:continue
-   if slot not in (5,7,8,9,13,14,15) or not 0<=trait<=12:continue
+   if slot not in (5,6,7,8,9,13,14,15) or not 0<=trait<=12:continue
    if 0<base+delta<=150 and abs(delta)<=100:
+    offers[kind,slot][trait,base,delta]+=1
     ads[kind,slot].append((base,delta,trait))
     counts['human_ad_rows']+=1
+ if not original:continue
  for row in animal:
   for x in row:
    if max(x)>0 and min(x)>=-100 and max(x)<=100:
-    pets[kind].append(max(x))
+    pets[original].append(max(x))
     counts['pet_ad_rows']+=1
 def avg(a):return round(statistics.mean(a),3)
 motives={}
@@ -93,6 +106,17 @@ social_rules=dict(strengths=source[0x7f575ebf,0x2006],
                   talk=source[0x7f01ec29,0x2019][:2],
                   jealousy=avg(source[0x7f4437f2,0x2014][::2])/100)
 assert social_rules['strengths']==(100,75,50) and social_rules['anger_hours']>0
+autonomy={}
+for g,i,n,b in records(0x42434f4e):
+ if g==0x7f01ec29 and i==0x202b and n=='Motives - Fail/Distress - Values':
+  levels=struct.unpack_from('<32h',b,2)
+  assert levels==levels[:4]*8 and all(a>b for a,b in zip(levels[:4],levels[1:4]))
+  autonomy['distress']=levels[:4]
+ if g==0x7f01ec29 and n.startswith('Social - ') and n.endswith(' - Advertising'):
+  key=n.split(' - ')[1].lower()
+  if key in curves or key=='prank':
+   autonomy.setdefault('social_ads',{})[key]=tuple(map(avg,zip(*struct.iter_unpack('<hh',b[2:2+b[0]*2]))))
+assert 'distress' in autonomy and 'talk' in autonomy['social_ads']
 for fn in ['Wants','WantTrees']:
  data=(path.parent.parent/'Wants'/(fn+'.package')).read_bytes()
  count,pos,size=struct.unpack_from('<3I',data,36)
@@ -149,7 +173,13 @@ goals={k:(max([0]+list(v.values())),abs(min([0]+list(v.values())))) for k,v in g
 pref={k:dict(v.most_common(3)) for k,v in preferences.items() if max(v.values(),default=0)>0}
 edges={k:dict(v.most_common(5)) for k,v in links.items()}
 report=dict(counts=counts,roles=roles,ads=motives,animal=pet,goals=goals,traits=pref,next_actions=edges,jealousy_scale=avg(jealous[::2])/100)
+report.update(autonomy)
 report['social_rules']=social_rules
+# Keep the distribution of base values and trait-dependent ranges per motive.
+channels=collections.defaultdict(dict)
+for (kind,slot),variants in offers.items():
+ channels[kind][slot]=[(*k,n) for k,n in sorted(variants.items())]
+report['channels']=dict(channels)
 report['profiles']={tag:{k:round(v/max(map(abs,row.values())),4) for k,v in row.items() if v}
                     for tag,row in profiles.items() if any(row.values())}
 exec(pathlib.Path('extract_life.py').read_text())
