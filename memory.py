@@ -16,6 +16,7 @@ class Notebook:
         self.rows={}
         self.lives={}
         self.family={}
+        self.social={}
         self.status='waiting'
         self.loaded=0
         self.writes=0
@@ -47,6 +48,7 @@ class Notebook:
         self.rows={}
         self.lives={}
         self.family={}
+        self.social={}
         self.loaded=0
         self.slot=None
         self.status='session only'
@@ -82,6 +84,8 @@ class Notebook:
             saved=data.get('family',{})
             if isinstance(saved,dict) and saved.get('stamp',0)<=now:self.family=saved
             self.rows=loaded
+            self.social=load_social(data.get('social',{}),now)
+            if 'social' not in data:import_history(self,now)
             self.loaded=sum(map(len,loaded.values()))
             self.status='loaded'
         except Exception as exc:
@@ -95,7 +99,8 @@ class Notebook:
         file=self.path(slot)
         os.makedirs(self.root,exist_ok=True)
         temp=file+'.tmp'
-        data=dict(version=1,slot=slot,lives=self.lives,family=self.family,pairs=[[a,b,log] for (a,b),log in self.rows.items()])
+        data=dict(version=1,slot=slot,lives=self.lives,family=self.family,social=self.social,
+                  pairs=[[a,b,log] for (a,b),log in self.rows.items()])
         with open(temp,'w',encoding='utf-8') as stream:
             json.dump(data,stream,separators=(',',':'))
         os.replace(temp,file)
@@ -166,6 +171,8 @@ def record_pair(actor,other,k,now):
             old=book.rows.get((sid,peer),())
             if not any(e=='betrayal' and now-t<RULES['anger_hours']*60 for t,e,_ in old):
                 book.add(sid,peer,now,'betrayal',high)
+                alter_relation(owner,peer,now,'betrayal',-28,-9)
+                remember_story(sid,'betrayal',peer,sid,now)
                 fright(owner,'betrayal',now,peer)
         if k in ('irritate','apology') and not receiver:continue
         v=high if k=='fight' else medium if k in ('irritate','kiss','hug') else low
@@ -175,7 +182,7 @@ def social_factor(info,partner,now,k,traits,values,bits,score_index):
     anger,warmth,jealousy,last=book.feelings(info.sim_id,partner,now)
     if betrayed(bits):jealousy=1
     scale=RULES['jealousy']
-    result=1.0
+    result=album_influence(info,partner,now,k)
     if anger or jealousy:
         trace['grudges']+=int(bool(anger))
         trace['jealousy']+=int(bool(jealousy))

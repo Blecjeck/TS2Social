@@ -32,12 +32,14 @@ def records(tid):
 
 # Convert each family to a curve, without packaging game resources.
 curves={}
+ranges={}
 for g,i,name,b in records(0x42434f4e):
  if g!=0x7f01ec29 or i not in (0x2007,0x2008,0x2009,0x200a,0x200b,0x200c,0x200d,0x200f,0x202a): continue
  family=name.split(' - ')[1].lower()
  assert 'Req. Rels.' in name and b[0]%4==0
  rows=list(struct.iter_unpack('<hhhh',b[2:]))
  assert all(-100<=a<=c<=100 and -100<=d<=e<=100 for a,c,d,e in rows)
+ ranges[family]=[(*key,n) for key,n in sorted(collections.Counter(rows).items())]
  curves[family]=[round(0.65+0.7*sum(a<=x<=c and d<=x<=e for a,c,d,e in rows)/len(rows),4) for x in range(-100,101)]
  print(family,len(rows),curves[family][::50])
 assert len(curves)==9
@@ -117,6 +119,7 @@ for g,i,n,b in records(0x42434f4e):
   if key in curves or key=='prank':
    autonomy.setdefault('social_ads',{})[key]=tuple(map(avg,zip(*struct.iter_unpack('<hh',b[2:2+b[0]*2]))))
 assert 'distress' in autonomy and 'talk' in autonomy['social_ads']
+exec(pathlib.Path('extract_relations.py').read_text())
 for fn in ['Wants','WantTrees']:
  data=(path.parent.parent/'Wants'/(fn+'.package')).read_bytes()
  count,pos,size=struct.unpack_from('<3I',data,36)
@@ -174,6 +177,7 @@ pref={k:dict(v.most_common(3)) for k,v in preferences.items() if max(v.values(),
 edges={k:dict(v.most_common(5)) for k,v in links.items()}
 report=dict(counts=counts,roles=roles,ads=motives,animal=pet,goals=goals,traits=pref,next_actions=edges,jealousy_scale=avg(jealous[::2])/100)
 report.update(autonomy)
+
 report['social_rules']=social_rules
 # Keep the distribution of base values and trait-dependent ranges per motive.
 channels=collections.defaultdict(dict)

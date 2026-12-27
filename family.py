@@ -28,6 +28,7 @@ def family_news(k,a,b,now):
     news=book.family.setdefault('news',[])
     news.append([now,k,a.sim_id,b.sim_id])
     del news[:-40]
+    guard_effect(family_story,k,a,b,now)
     guard_effect(family_event,k,a,b,now)
 
 def family_ready(info):
@@ -174,7 +175,7 @@ def pick_partner(a,now):
         if rec.get('cooldown',0)>now or now-rec.get('turn',-DAY)<DAY:continue
         interest=rec.get('interest')
         if interest and interest[0]!=a.sim_id and now-interest[1]<3*DAY:continue
-        friend=a.relationship_tracker.get_relationship_score(b.sim_id) or 0
+        friend=bond_score(a,b.sim_id,now)
         if friend<20 or not compatible(a,b):continue
         if any(book.feelings(x.sim_id,y.sim_id,now)[0] for x,y in ((a,b),(b,a))):continue
         love=love_score(a,b)
@@ -207,7 +208,7 @@ def family_turn(a,now):
     key='{}:{}'.format(*pair)
     record=book.family.setdefault('couples',{}).setdefault(key,{})
     for state in (first,second):state['turn']=now
-    friend=min(x.relationship_tracker.get_relationship_score(y.sim_id) or 0 for x,y in ((a,b),(b,a)))
+    friend=min(bond_score(x,y.sim_id,now) for x,y in ((a,b),(b,a)))
     love=love_score(a,b)
     anger=max(book.feelings(x.sim_id,y.sim_id,now)[0] for x,y in ((a,b),(b,a)))
     betrayal=any(betrayed(sentiment(x,y.sim_id)) for x,y in ((a,b),(b,a)))
@@ -215,7 +216,9 @@ def family_turn(a,now):
     day=now//DAY
     def roll(name):return rank_seed(pair[0]+pair[1]*17,day,name)
     # Relationship crises require observations on consecutive days.
-    crisis=friend<=low or love<=low or (anger>=0.65 or betrayal) and (love<20 or friend<20)
+    # Do not let hearsay alone trigger divorce or nostalgia mask a native crisis.
+    native=min(native_rel(a,b.sim_id),native_rel(b,a.sim_id))
+    crisis=native<=low or love<=low or (anger>=0.65 or betrayal) and (love<20 or friend<20)
     if crisis and (married or dating):
         if now-record.get('lastBad',-10*DAY)>2*DAY:record['bad']=0
         record['bad']=record.get('bad',0)+1

@@ -99,7 +99,7 @@ def actual_progress(info,goal):
                        for b in info.relationship_tracker.get_all_bits(p.sim_id) or ())
         return sum(lover(p) for p in contacts(info)),target
     if goal=='friends':
-        return sum(info.relationship_tracker.get_relationship_score(s.sim_id)>=80 for s in contacts(info)),target
+        return sum(stage==2 for stage in book.lives.get(str(info.sim_id),{}).get('stages',{}).values()),target
     if goal=='wealth':
         return int(getattr(getattr(info.household,'funds',None),'money',0)),target
     if goal=='skills':
@@ -145,29 +145,7 @@ def check_life(info,state,now):
     state['checked']=now
     guard_effect(observe_events,info,state,now)
     observe_milestones(info,state,now)
-    if 'lostfriend' in state['fears'] or 'enemy' in state['fears'] or any(k in state['wants'] for k in ('friend','bestfriend','love')) or 'lostlove' in state['fears']:
-        prev=state.get('relations',{})
-        new={}
-        lovers=[]
-        for peer in contacts(info):
-            sid=str(peer.sim_id)
-            score=round(info.relationship_tracker.get_relationship_score(peer.sim_id) or 0)
-            old=prev.get(sid,score)
-            if old>=80 and score<80:fright(info,'lostfriend',now,peer.sim_id)
-            if old>-50 and score<=-50:fright(info,'enemy',now,peer.sim_id)
-            if old<50<=score:fulfill(info,'friend',now,peer.sim_id)
-            if old<80<=score:fulfill(info,'bestfriend',now,peer.sim_id)
-            if any(label(bit) in ('romanticcombo_lovers','romanticcombo_sweethearts')
-                   for bit in info.relationship_tracker.get_all_bits(peer.sim_id) or ()):
-                lovers.append(sid)
-                if 'lovers' in state and sid not in state['lovers']:fulfill(info,'love',now,peer.sim_id)
-            elif sid in state.get('lovers',()):fright(info,'lostlove',now,peer.sim_id)
-            new[sid]=score
-        state['relations']=new
-        state['lovers']=lovers
-    else:
-        state.pop('relations',None)
-        state.pop('lovers',None)
+    guard_effect(watch_contacts,info,state,now)
     if state['done']:return
     p,total=actual_progress(info,state['goal'])
     state['progress'],state['target']=p,total
@@ -233,6 +211,7 @@ def personal(info,now):
                period=-1,activity='',met=0,completed=0,scares=0,age=age_name(info))
         book.lives[key]=s
     if s['age']!=age_name(info):
+        remember_story(info.sim_id,'growing',info.sim_id,0,now)
         s['age']=age_name(info)
         if not s['done'] and s['goal'] not in CAREERS:
             s['goal']=select_life(info,read_traits(info)[1])
@@ -319,7 +298,7 @@ def background_one(info,now):
         options=[]
         for peer in contacts(info):
             if not away(peer) or peer.sim_id==info.sim_id:continue
-            friendship=info.relationship_tracker.get_relationship_score(peer.sim_id)
+            friendship=bond_score(info,peer.sim_id,now)
             if friendship is None or friendship<=0:continue
             if friendship<RULES['contact_levels'][1] and (info.sim_id,peer.sim_id) not in book.rows and peer.sim_id not in desired:continue
             anger,_,jealous,last=book.feelings(info.sim_id,peer.sim_id,now)
@@ -337,6 +316,9 @@ def background_one(info,now):
             s['met']=peer.sim_id
             book.add(info.sim_id,peer.sim_id,now,'awaycontact',50)
             book.add(peer.sim_id,info.sim_id,now,'awaycontact',50)
+            if changes_enabled:
+                pair_result(info,peer,'awaycontact',now)
+                guard_effect(relay_story,info,peer,now)
             LIFE_STATS['contacts']+=1
     if not s['met'] and changes_enabled:
         guard_effect(introduce,info,s,now)

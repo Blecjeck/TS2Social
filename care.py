@@ -58,6 +58,7 @@ def care_contact(parent,kids,kind,now):
         score=tracker.get_relationship_score(child.sim_id) or 0
         if score<100:tracker.add_relationship_score(child.sim_id,min(gain,100-score))
         event='talk' if kind=='call' else 'hug'
+        pair_result(parent,child,'visit',now)
         for a,b in ((parent,child),(child,parent)):
             book.add(a.sim_id,b.sim_id,now,event,40)
 

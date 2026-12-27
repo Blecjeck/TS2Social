@@ -51,7 +51,7 @@ def branch_context(info,s,peer):
         asp={'family':'family','marriages':'family','friends':'popularity','wealth':'fortune',
              'romance':'romance','skills':'knowledge','cheese':'grilledcheese'}.get(s['goal'],'')
     values=read_motives(info)
-    rel=info.relationship_tracker.get_relationship_score(peer) if peer else None
+    rel=bond_score(info,peer,s['stamp']) if peer else None
     return dict(age={'adult' if age=='youngadult' else age},personality=axes,aspiration={asp},
                 relationship=rel,mood=sum(values.values())/len(values) if values else None,
                 aspirationScore=100*s['points']/max(1,thresholds(age)['perfect']))
@@ -154,6 +154,9 @@ def clear_invalid(info,s,now,ended=0):
 def resolve_event(info,k,now,peer=0):
     if not k or not info or not eligible_life(info):return
     s=personal(info,now)
+    if k in ('skillmax','promotion','lostjob','familydeath','petdeath','firefear','engaged',
+             'friend','bestfriend','lostfriend','enemy','dreamdate','bad_date','job','party'):
+        remember_story(info.sim_id,k,info.sim_id,peer,now)
     link=s.get('branches',{}).get(k)
     if link and link[1] and peer!=link[1]:return
     positive=k in s['wants']

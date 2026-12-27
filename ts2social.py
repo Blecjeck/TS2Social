@@ -43,6 +43,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # HOUSING_CODE
 # CARE_CODE
 # EVENT_CODE
+# RELATION_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -159,6 +160,11 @@ def action_kind(name):
     if 'tickle' in key:return 'tickle'
     if 'singkaraoke' in key or 'singduet' in key:return 'sing'
     if 'drinkjuice' in key:return 'drink'
+    if 'familykiss' in key or 'kissfamily' in key:return 'kiss'
+    if 'holdhands' in key or 'serenade' in key:return 'flirt'
+    if 'social' in key and 'poke' in key:return 'fight'
+    if any(tag in key for tag in ('keepsecret','confrontsecret','memoryerase','interrogationtable')):return None
+    if 'social' in key and any(tag in key for tag in ('spreadmeanrumor','spreadrumors','sharesecret')):return 'talk'
     if 'social' in key or 'sim_' in name:
         for kind,words in (
           ('apology',('apolog','askforforgiveness','makespeace')),
@@ -166,7 +172,7 @@ def action_kind(name):
           ('comfort',('talkitout','cheerup','consolesim','encourage')),
           ('greet',('introduction','introduceself','greeting')),
           ('invite',('inviteover','invitetohangout','asktojoin','callover','inviteinside')),
-          ('irritate',('insult','yellat','argue','mock','taunt','belittle','ridicule','spreadmeangossip')),
+          ('irritate',('insult','yellat','argue','mock','taunt','belittle','ridicule')),
           ('appreciate',('thank','compliment','admire','praise')),
           ('memory',('reminisce','shareamemory','sharememory','recallmemory')),
           ('entertain',('joke','funnystory','makefunnyface','tellfunny')),
@@ -246,9 +252,10 @@ def remember(interaction):
     snapshots.pop(sid,None)
     if target:snapshots.pop(target.sim_id,None)
     guard_effect(observe_interaction,sim.sim_info,target,name,now,interaction)
+    guard_effect(social_result,sim.sim_info,target,k,name,now)
     try:lived_event(sim.sim_info,target,k,name,now)
     except Exception as exc:error(exc)
-    if not k or 'reject' in name or 'decline' in name:return
+    if not k or any(tag in name for tag in ('reject','decline','failed','cancel')):return
     record_pair(sim.sim_info,target,k,now)
     if not sim.sim_info.is_npc:return
     if len(history)>512:history.clear()
@@ -288,13 +295,16 @@ def factor(sim,k,target,now):
     if k in SOCIAL and other and other.is_human and partner!=info.sim_id:
         if partner not in bonds:
             tracker=info.relationship_tracker
-            value=tracker.get_relationship_score(partner)
+            short,long=scales(info,partner,now)
+            value=0.65*short+0.35*long
             bits=sentiment(info,partner)
-            bonds[partner]=(100+max(-100,min(100,round(value))),bits)
-        idx,bits=bonds[partner]
+            bonds[partner]=(100+max(-100,min(100,round(value))),bits,round(short),round(long))
+        idx,bits,short,long=bonds[partner]
         weight*=social_factor(info,partner,now,k,traits,values,bits,idx)
         if k in FRIENDLY and visiting_pair(info.sim_id,partner,now):weight*=1.35
-        if k in CURVES:weight*=CURVES[k][idx]
+        if k in CURVES:weight*=range_factor(k,short,long)
+        if k in ('talk','greet','invite','comfort','apology'):
+            weight*=1+0.001*long+0.0015*short
         if bits:
             stats['sentiments']+=1
             if any(x in bits for x in ('furiousat','bitterat','hurtby')):
@@ -393,7 +403,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.12 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.13 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -499,6 +509,14 @@ def install():
         global changes_enabled
         changes_enabled=not changes_enabled
         report_changes(commands.CheatOutput(_connection))
+
+    @commands.Command('ts2social.relations',command_type=commands.CommandType.Live)
+    def show_relations(suffix:str='',_connection=None):
+        report_social(commands.CheatOutput(_connection),suffix,False)
+
+    @commands.Command('ts2social.album',command_type=commands.CommandType.Live)
+    def show_album(suffix:str='',_connection=None):
+        report_social(commands.CheatOutput(_connection),suffix,True)
 
     @commands.Command('ts2social.memory',command_type=commands.CommandType.Live)
     def journal(_connection=None):

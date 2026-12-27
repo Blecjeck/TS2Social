@@ -125,6 +125,7 @@ def friendship(info,s,now):
     after=tracker.get_relationship_score(peer.sim_id)
     verified('friendship',info,before,after or 0)
     if s['activity']=='greet' and after and after>before:
+        pair_result(info,peer,'greet',now)
         effects_count['newContacts']+=1
         book.add(info.sim_id,peer.sim_id,now,'greet',50)
         book.add(peer.sim_id,info.sim_id,now,'greet',50)

@@ -1,0 +1,89 @@
+# Directional outcomes, retention, firsthand vs secondhand, and save isolation.
+minute+=DAY
+book.social={}
+crowd=[make_info(91000+i) for i in range(10)]
+offender,victim,listener,relay,last,blocked,defender,extra,other,friend=crowd
+for p in crowd:
+    p.relationship_tracker.get_relationship_score=lambda sid:20
+    p.relationship_tracker.get_target_sim_infos=lambda p=p:[q for q in crowd if q is not p]
+    p.relationship_tracker.get_all_bits=lambda sid:[]
+assert all(abs(range_factor(k,x,x)-CURVES[k][100+x])<0.0001 for k in CURVES for x in range(-100,101))
+assert range_factor('hug',70,-40)<range_factor('hug',70,70)
+assert friendship_stage(55,10)==1 and friendship_stage(55,60)==2
+assert friendship_stage(45,45,2)==2 and friendship_stage(39,80,2)==0
+assert friendship_stage(-55,60)==-1
+social_result(offender,victim,'irritate','mixer_social_insult',minute)
+assert scales(victim,offender.sim_id,minute)==(6,18)
+assert scales(offender,victim.sim_id,minute)==(12,19)
+social_result(offender,victim,'irritate','mixer_social_insult',minute)
+assert scales(victim,offender.sim_id,minute)==(6,18)
+after=scales(victim,offender.sim_id,minute+3*DAY)
+assert 6<after[0]<after[1]<18
+assert album_influence(victim,offender.sim_id,minute,'hug')<1
+assert relay_story(victim,offender,minute,True) is None
+for action in ('mixer_socials_friendly_gossip_keepsecret','mixer_socials_friendly_gossip_confrontsecret',
+               'mixer_social_gossipaboutvideogamepros','mixer_social_gossip_failed','mixer_social_gossip_rejected'):
+    social_result(victim,listener,'talk',action,minute)
+assert not any(item[6] for item in social_book(listener.sim_id)['album'])
+social_result(victim,listener,'talk','mixer_social_gossipaboutcoworkers_targeted_friendly_alwayson',minute+10)
+news=social_book(listener.sim_id)['album'][-1]
+assert news[1]=='irritate' and news[4:7]==[victim.sim_id,victim.sim_id,1],news
+assert scales(listener,offender.sim_id,minute+10)[0]<20
+assert scales(listener,offender.sim_id,minute+10)[1]==20
+assert not book.feelings(listener.sim_id,offender.sim_id,minute+10)[0]
+assert relay_story(listener,relay,minute+15,True) is None
+assert relay_story(listener,relay,minute+150,True)=='shared'
+assert relay_story(relay,last,minute+300,True)=='shared'
+assert relay_story(last,blocked,minute+500,True) is None
+assert relay_story(victim,listener,minute+500,True) is None
+assert relay_story(listener,victim,minute+500,True) is None
+defender.relationship_tracker.get_relationship_score=lambda sid:85 if sid==offender.sim_id else 15
+assert relay_story(victim,defender,minute+500,True)=='defended'
+assert relay_story(defender,blocked,minute+700,True) is None
+assert scales(defender,offender.sim_id,minute+500)==(85,85)
+assert relay_story(victim,blocked,minute+15*DAY,True) is None
+assert not relay_story(victim,player,minute+500,True)
+social_result(extra,other,'hug','mixer_social_hug_rejected',minute)
+assert not any(r[1]=='hug' for r in social_book(extra.sim_id)['album'])
+family_story('externalWeddings',extra,other,minute+30)
+assert album_influence(extra,other.sim_id,minute+30,'hug')>1
+remember_story(friend.sim_id,'promotion',friend.sim_id,0,minute)
+for i in range(105):remember_story(friend.sim_id,'greet',friend.sim_id,120000+i,minute+i)
+album=social_book(friend.sim_id)['album']
+assert len(album)==96 and album[0][1]=='promotion'
+minute+=900
+service.cb()
+assert book.status=='saved'
+manager2=Population()
+manager2.get=manager.get
+manager=manager2
+z=object()
+clock()
+assert book.status=='loaded' and book.social
+assert social_book(last.sim_id)['album'][-1][4:7]==[victim.sim_id,relay.sim_id,3]
+assert relay_story(victim,listener,minute,True) is None
+assert not load_social(book.social,minute-DAY)[str(last.sim_id)]['album']
+messages=[]
+commands.CheatOutput=lambda c:messages.append
+cmds['ts2social.album']('1004')
+cmds['ts2social.relations']('1001')
+assert any('STR' in line and 'LTR' in line for line in messages) and any('1003' in line for line in messages),messages
+assert stats['errors']==0,last_error
+print('Directional STR/LTR, 1809 range comparisons, gossip chain, loyalty, duplicate suppression and reload OK')
+old=Notebook()
+old.rows={(77,78):[(minute-1440,'irritate',75),(minute-10,'fight',100)]}
+old.family={'news':[[minute-500,'externalWeddings',77,78]]}
+import_history(old,minute)
+assert [x[1] for x in old.social['77']['album']]==['irritate','weddings']
+assert old.social['78']['album'][0][1]=='weddings'
+assert not old.social['77']['pairs']
+assert not any(x[1]=='fight' for x in old.social['77']['album'])
+for label_name in ('mixer_social_shareStableGossip','mixer_socials_friendly_gossip_keepsecret',
+                   'mixer_social_mean_getaway_spreadmeanrumors','socials_targeted_friendly_datedebrief_gossipaboutdate'):
+    if 'keepsecret' in label_name:assert action_kind(label_name.lower()) is None
+    else:assert action_kind(label_name.lower())=='talk'
+assert not any(x[6] for x in social_book(blocked.sim_id)['album'])
+remember_story(extra.sim_id,'promotion',extra.sim_id,0,minute)
+assert any(relay_story(extra,blocked,minute+h*360) for h in range(24))
+assert any(x[6] for x in social_book(blocked.sim_id)['album'])
+print('Legacy memory migration, background relay and add-on social labels OK')
