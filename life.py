@@ -349,6 +349,7 @@ def background_tick(handle):
                     check_life(info,personal(info,now),now)
                 else:background_one(info,now)
             except Exception as exc:error(exc)
+        process_homes(now)
     except Exception as exc:error(exc)
 
 def schedule():

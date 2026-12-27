@@ -63,6 +63,7 @@ for day in range(50):
     if 'marriage' in bits:break
 assert family_stats['romance'] and family_stats['steady']==1 and family_stats['dates']>0,family_stats
 assert a.spouse_sim_id==b.sim_id and b.spouse_sim_id==a.sim_id and not a.steady_sim_ids
+assert book.family['housing']
 a.household.free_slot_count=0
 try_child(a,b,minute)
 assert not a.is_pregnant

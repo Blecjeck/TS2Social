@@ -1,0 +1,106 @@
+# Household API doubles. Hold real sim IDs across save/load.
+class Home:
+    hidden=is_player_household=False
+    account=name='NPC'
+    def __init__(self,hid,money,zid=0):
+        self.id=hid
+        self.home_zone_id=zid
+        self.free_slot_count=8
+        self.funds=N(money=money,MAX_FUNDS=9999999)
+        self.funds.funds_transfer_gain_reason=0
+        self.funds.add=lambda amount,reason:setattr(self.funds,'money',self.funds.money+amount)
+    def sim_info_gen(self):
+        return (p for p in population if p.household is self)
+    def destroy_household_if_empty(self):
+        assert not list(self.sim_info_gen())
+        self.destroyed=True
+    def clear_household_lot_ownership(self):self.home_zone_id=0
+    def move_into_zone(self,zid):self.home_zone_id=zid
+    def copy_rewards_inventory_from_household(self,h):pass
+
+def assign(p,h):
+    p.household,p.household_id=h,h.id
+    p.last_name='Demo'
+    p.inject_into_inactive_zone=lambda zid:setattr(p,'zid',zid)
+def swap(p,src,dst,destroy_if_empty_household,reason):
+    assert p.household is src and not destroy_if_empty_household
+    assign(p,dst)
+def pay(amount,*,from_funds,to_funds):
+    from_funds.money-=amount
+    to_funds.money+=amount
+    return True
+sys.modules['sims.funds']=N(transfer_funds=pay)
+sys.modules['sims.household_enums']=N(HouseholdChangeOrigin=N(LIVE_TRANSFER_DIALOG=1))
+sys.modules['build_buy']=N(is_household_inventory_available=lambda i:True,get_object_ids_in_household_inventory=lambda i:[])
+sys.modules['venues.venue_enums']=N(VenueTypes=N(RESIDENTIAL=1))
+sys.modules['story_progression.story_progression_lot_selection']=N(StoryProgressionLotSelection=N(
+    get_household_templates_and_bed_data=lambda i:(2,False,True),get_household_weight=lambda *args:1))
+sys.modules['sims4.resources'].Types.VENUE=9
+services.get_instance_manager=lambda t:N(get=lambda key:N(venue_type=key))
+services.current_zone_id=lambda:77
+services.business_service=lambda:N(get_business_managers_for_household=lambda hid:None)
+services.hidden_sim_service=lambda:N(is_hidden=lambda i:False)
+hm=N(create_household=lambda acc,starting_funds:Home(303,starting_funds),switch_sim_from_household_to_target_household=swap)
+services.household_manager=lambda:hm
+def lot(i,key=1):return N(zone_instance_id=i,lot_template_id=1,lot_owner=[],venue_key=key)
+lots=[lot(77),lot(78,2),lot(79),lot(80)]
+service.get_neighborhoods_proto_buf_gen=lambda:[N(lots=lots)]
+service.get_zone_proto_buff=lambda i:N(household_id=1 if i==79 else 0)
+ha,hb=Home(101,10001),Home(202,20000,25)
+assign(a,ha)
+assign(b,hb)
+a.spouse_sim_id,b.spouse_sim_id=b.sim_id,a.sim_id
+queue_home(a,b,False,minute)
+ha.is_player_household=True
+process_homes(minute)
+assert book.family['housing'] and a.household is ha
+ha.is_player_household=False
+ha.free_slot_count=hb.free_slot_count=0
+process_homes(minute)
+assert a.household is ha
+hb.free_slot_count=7
+service.cb()
+assert book.status=='saved'
+z=object()
+clock()
+assert book.family['housing']
+process_homes(minute)
+assert a.household is hb and ha.destroyed and a.zid==25,last_error
+assert hb.funds.money==30001 and ha.funds.money==0
+kids=[make_info(i) for i in (40001,40002,40003)]
+for p in kids:
+    p.age=N(name='CHILD')
+    assign(p,hb)
+a.genealogy.get_children_sim_ids_gen=lambda:[p.sim_id for p in kids]
+b.genealogy.get_children_sim_ids_gen=lambda:[p.sim_id for p in kids[:2]]
+a.relationship_tracker.get_relationship_score=lambda sid:40
+b.relationship_tracker.get_relationship_score=lambda sid:85
+a.spouse_sim_id=b.spouse_sim_id=None
+queue_home(b,a,True,minute)
+services.active_household_id=lambda:202
+process_homes(minute)
+assert a.household is hb and book.family['housing']
+services.active_household_id=lambda:999
+process_homes(minute)
+process_homes(minute+60)
+assert a.household.id==303 and a.household.home_zone_id==80,last_error
+assert hb.funds.money==15001 and a.household.funds.money==15000
+assert all(p.household is hb for p in kids[:2]) and kids[2].household is a.household
+assert len(book.family['moves'])==2
+cmds['ts2social.housing']()
+lots.pop()
+assert not vacant_home(hb)
+assign(a,hb)
+assign(kids[2],hb)
+assign(make_info(50001),hb)
+assert home_plan(a,b,True)[2]==5000
+def reject(amount,*,from_funds,to_funds):
+    from_funds.money-=amount
+    raise RuntimeError('rejected')
+sys.modules['sims.funds'].transfer_funds=reject
+try:relocate([a,kids[2]],b,5000,True)
+except RuntimeError as exc:assert str(exc)=='rejected'
+else:raise AssertionError()
+assert hb.funds.money==15001 and a.household is hb and kids[2].household is hb
+assert not stats['errors'],last_error
+print('Housing, queue reload, custody, vacancy, budget, rollback OK')

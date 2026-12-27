@@ -222,7 +222,9 @@ def family_turn(a,now):
         if married and now-book.family.get('lastDivorce',-10*DAY)<7*DAY:return
         if engaged and not married:return
         if set_relationship(a,b,kind):
-            if married:book.family['lastDivorce']=now
+            if married:
+                book.family['lastDivorce']=now
+                queue_home(a,b,True,now)
             family_news(kind,a,b,now)
             for state in (first,second):
                 state.pop('interest',None)
@@ -264,4 +266,5 @@ def family_turn(a,now):
         if set_relationship(a,b,'weddings'):
             record['married']=now
             book.family['lastWedding']=now
+            queue_home(a,b,False,now)
             family_news('weddings',a,b,now)
