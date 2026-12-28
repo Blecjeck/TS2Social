@@ -98,6 +98,7 @@ def rental_fill(state,groups,people):
     bs=services.business_service()
     mgr=services.household_manager()
     for key,record in list(state['buildings'].items()):
+        if record.get('layoutBlocked'):continue
         units=record['units']
         if record.get('detached'):
             if not detached_ready(record):continue
@@ -106,12 +107,13 @@ def rental_fill(state,groups,people):
         if not estate_home(owner) or owner.home_zone_id==services.current_zone_id():continue
         adult=next((p for p in owner.sim_info_gen() if grown(p) and estate_live(p) and not pack_reserved(p)),None)
         if not adult or adult.is_instanced() or not story_allow(None,adult):continue
+        settled=set()
         for zid in units:
             m=bs.get_business_manager_for_zone(zid)
             if not m or m.business_type!=BusinessType.RENTAL_UNIT or m.owner_household_id!=owner.id:continue
             if m.is_open or not rental_empty(zid) or not m.rent or not 0<m.rent<4294967295:continue
             tenant=property_customer(zid,owner,int(m.rent)*7,people)
-            if not tenant or not rental_empty(zid):continue
+            if not tenant or tenant.id in settled or tenant.home_zone_id or not rental_empty(zid):continue
             # Same move used by TenantApplicationService for an existing household.
             # Household.set_household_lot_ownership opens the unit and starts the lease.
             tenant.move_into_zone(zid)
@@ -120,11 +122,12 @@ def rental_fill(state,groups,people):
             rental_service().refresh_relationships(zid)
             if not m.is_open or rental_service().get_property_owner_household_id(zid)!=owner.id:
                 raise RuntimeError('EP15 lease not confirmed')
-            if record.get('detached') and not m.is_unit_occupied():
+            if (record.get('detached') or record.get('remodeled')) and not m.is_unit_occupied():
                 raise RuntimeError('EP15 occupancy not confirmed')
             state['lastLease']='семья #{} | {} #{} | {} §/день'.format(
                 tenant.id,'дом' if record.get('detached') else 'квартира',zid,m.rent)
-            return
+            settled.add(tenant.id)
+        if settled:return
 
 def process_rentals(now,people):
     if not (enabled and changes_enabled and family_enabled and rental_service() is not None):return
@@ -139,6 +142,7 @@ def process_rentals(now,people):
             state['status']='Соседские истории выключены'
             return
         groups=list(rental_groups())
+        reconcile_buildings(state,groups)
         if now>=state['buy']:
             state['status']='нет свободного здания с известной ценой и ставками'
             houses=not state.get('noHouses')
@@ -146,7 +150,8 @@ def process_rentals(now,people):
             if first:buy_detached(state,now,people)
             for units,group in groups:
                 if now<state['buy']:break
-                if any(str(zid) in state['buildings'] for zid in units):continue
+                if any(unit_reserved(zid) or str(zid) in state['buildings'] for zid in group):continue
+                if any(r.get('lot') and r['lot']==unit_lot(units[0]) for r in unit_records()):continue
                 price=rental_offer(units,group)
                 if not price:continue
                 buyer=rental_investor(people,price)
@@ -154,7 +159,7 @@ def process_rentals(now,people):
                     state['status']='нет подходящего покупателя'
                     continue
                 if rental_purchase(buyer.household,units,group,price):
-                    state['buildings'][str(units[0])]=dict(units=units,owner=buyer.household_id,price=price)
+                    state['buildings'][str(units[0])]=dict(units=units,owner=buyer.household_id,price=price,lot=unit_lot(units[0]))
                     state.update(preferHouse=True,buy=now+7*DAY,status='покупка подтверждена')
                     break
             if now>=state['buy'] and houses and not first:

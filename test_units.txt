@@ -1,0 +1,98 @@
+# A game-supplied layout replaces the single-unit record without another purchase.
+enum24=sys.modules['business.business_enums']
+enum24.BusinessOriginTelemetryContext=N(BB=3)
+sys.modules['venues.venue_enums'].VenueTypes.MULTI_UNIT=24
+venue24={1:N(venue_type=1,guid64=1),24:N(venue_type=24,guid64=24)}
+previous24=services.get_instance_manager
+services.get_instance_manager=lambda kind:N(get=venue24.get,types=venue24) if kind==9 else previous24(kind)
+calls24=[]
+def change24(zid,target):
+    calls24.append(zid)
+    plots21[zid].venue_key=target.guid64
+    return True
+services.venue_game_service=lambda:N(change_venue_type=change24)
+services.venue_service=lambda:N(get_venue_tuning=lambda zid:venue24[plots21[zid].venue_key])
+def attach24(hid,kind,zid,**kw):
+    assert kw['telemetry_context']==3 and hid==8700 and kind==6
+    assert zid not in (8800,8803)
+    managers22[zid]=HouseUnit23(hid,zid)
+    return managers22[zid]
+biz22._make_owner=attach24
+state24=book.family['ep15']
+row24=state24['buildings']['8800']
+group24=[8800,8801,8802,8803]
+for zid in group24:
+    if zid not in zones21:zones21[zid]=N(household_id=0,neighborhood_id=5)
+    zones21[zid].lot_id=670
+    zones21[zid].world_id=20
+    prices23[zid+100]=125
+row24['lot']=670
+state24['buy']=minute+30*DAY
+# A plain home never triggers a venue request just because it has several beds.
+process_rentals(minute+DAY,folk23)
+assert not calls24 and row24['detached']
+plex22.zone_to_master_map_gen=lambda:((z,(8803,z)) for z in group24)
+plex22.is_zone_a_multi_unit=lambda z:z in group24
+plex22.get_plex_zones_in_group=lambda z:set(group24) if z in group24 else set()
+plex22.is_zone_a_plex=lambda z:z in group24
+plex22.is_shared_plex=lambda i:i==8803
+minute+=2*DAY
+process_rentals(minute,folk23)
+assert row24['detached'] and not calls24 and managers22[8800].is_open
+# Existing lease ended in game. An unrelated business must block the change.
+renter23.household.home_zone_id=9991
+zones21[8800].household_id=0
+managers22[8800].is_open=False
+managers22[8801]=Unit22(444)
+minute+=DAY
+process_rentals(minute,folk23)
+assert not calls24 and managers22[8801].owner_household_id==444
+managers22.pop(8801)
+minute+=DAY
+process_rentals(minute,folk23)
+assert calls24==[8800] and row24['detached'] and 8801 not in managers22,(row24,last_error)
+# A failed addition must not replace the original manager or leave a partial group.
+original24=managers22[8800]
+def fail24(hid,kind,zid,**kw):
+    result=attach24(hid,kind,zid,**kw)
+    if zid==8802:raise RuntimeError('registration failed')
+    return result
+biz22._make_owner=fail24
+try:unit_attach(8700,[(8801,None),(8802,None)])
+except RuntimeError:pass
+else:raise AssertionError('expected interrupted split')
+assert managers22[8800] is original24 and 8801 not in managers22 and 8802 not in managers22
+biz22._make_owner=attach24
+def family24(i):
+    q=customer21(i,5000)
+    def move(zid):
+        assert not q.household.home_zone_id and not zones21[zid].household_id
+        assert zid!=8803
+        q.household.home_zone_id=zid
+        zones21[zid].household_id=i
+        managers22[zid].is_open=True
+        managers22[zid].signed_lease_length=7
+    q.household.move_into_zone=move
+    return q
+new24=[family24(i) for i in (9101,9102,9103)]
+new24[-1].household.story_progression_rule_set.disabled={105}
+minute+=DAY
+process_rentals(minute,new24)
+assert row24['units']==group24[:3] and not row24['detached'],(row24,state24,last_error)
+assert [q.household.home_zone_id for q in new24]==[8800,8801,0],(state24,last_error)
+assert 8803 not in managers22 and owner23.household.funds.money==30000
+assert managers22[8800] is original24 and calls24==[8800]
+new24[-1].household.story_progression_rule_set.disabled.clear()
+service.cb()
+manager=adoption_manager()
+z=object()
+clock()
+minute+=DAY
+process_rentals(minute,new24)
+assert [q.household.home_zone_id for q in new24]==group24[:3]
+assert all(q.household.funds.money==5000 for q in new24) and owner23.household.funds.money==30000
+assert all(unit_reserved(zid) for zid in group24[:3]) and not unit_reserved(8803)
+messages.clear()
+cmds['ts2social.units']()
+assert all(any(str(i) in line for line in messages) for i in (9101,9102,9103)) and stats['errors']==0,(messages,last_error)
+print('EP15: prepared layout, owner and lease protection, venue confirmation, rollback, shared area, three families and reload OK')

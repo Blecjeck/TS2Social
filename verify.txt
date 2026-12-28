@@ -11,7 +11,7 @@ import marshal,types
 expected_methods={
     'autonomy/autonomy_modes':{'_create_and_score_mixers':4,'_calculate_interaction_score':8},
     'interactions/base/interaction':{'_trigger_interaction_complete_test_event':1},
-    'services/__init__':{'get_story_progression_service':0,'get_career_service':0,'sim_filter_service':1,'get_will_service':0,'get_plex_service':0,'get_zone_manager':0,'get_multi_unit_ownership_service':0},
+    'services/__init__':{'get_story_progression_service':0,'get_career_service':0,'sim_filter_service':1,'get_will_service':0,'get_plex_service':0,'get_zone_manager':0,'get_multi_unit_ownership_service':0,'venue_game_service':0,'venue_service':0},
     'story_progression/story_progression_service':{'story_progression_enabled':1},
     'story_progression/story_progression_rule_set':{'enabled':1,'verify':2,'is_rule_enabled':2},
     'story_progression/story_progression_tracker':{'current_arcs':1,'historical_arcs':1,'can_add_arc':2,'add_arc':2,'cache_active_arcs':1},
@@ -33,13 +33,15 @@ expected_methods={
     'sims/sim':{'can_see':2},
     'sims/sim_info_manager':{'on_loading_screen_animation_finished':1},
     'sims/household_manager':{'switch_sim_from_household_to_target_household':6,'get_by_home_zone_id':2},
-    'business/business_service':{'get_business_managers_for_household':2,'get_business_manager_for_sim':2,'transfer_business_to_sim':4,'get_business_manager_for_zone':2,'make_owner':7,'remove_owner':4,'add_unowned_business':3,'get_cached_rental_unit_data':2},
+    'business/business_service':{'get_business_managers_for_household':2,'get_business_manager_for_sim':2,'transfer_business_to_sim':4,'get_business_manager_for_zone':2,'make_owner':7,'_make_owner':7,'remove_owner':4,'add_unowned_business':3,'get_cached_rental_unit_data':2},
     'business/business_manager':{'business_zone_id':1,'business_type':1,'is_open':1,'owner_household_id':1},
     'build_buy':{'copy_objectdata_to_household_inventory':2,'get_lot_value':2},
     'plex/plex_service':{'get_plex_zones_in_group':3,'zone_to_master_map_gen':1,'is_shared_plex':2,'get_plex_id':2,'is_zone_a_multi_unit':2,'is_zone_a_plex':2},
     'multi_unit/multi_unit_ownership_service':{'refresh_relationships':2,'get_property_owner_household_id':2},
     'multi_unit/rental_unit_manager':{'on_zone_load':1,'rent':1,'signed_lease_length':1,'set_initial_rent':1,'calculate_max_rent':1,'get_currently_owed_rent':1,'is_unit_occupied':2,'house_description_id':1},
     'sims/bills':{'_get_property_taxes':1,'_get_rent_cost':1,'pay_housing_bill':1},
+    'venues/venue_service':{'change_venue_type':5,'get_venue_tuning':2},
+    'services/persistence_service':{'get_neighborhood_proto_buf_from_zone_id':2,'get_house_description_id':2},
     'zone_manager':{'clear_lot_ownership':2},
     'story_progression/story_progression_lot_selection':{'get_household_templates_and_bed_data':2,'get_household_weight':5},
     'situations/base_situation':{'run_situation_ended_events':1},
@@ -112,3 +114,8 @@ else:
 assert uses_name('multi_unit/rental_unit_manager','on_zone_load','set_initial_unit_rent_prices')
 assert uses_name('multi_unit/rental_unit_manager','set_initial_rent','calculate_max_rent')
 print('EP15 single-unit rate and billing callbacks OK')
+
+assert uses_name('venues/venue_service','change_venue_type','MSG_SET_SUB_VENUE')
+assert uses_name('business/business_service','on_multi_unit_zone_change','_make_owner')
+assert uses_name('plex/plex_service','refresh_zone_to_master_map','active_plex')
+print('EP15 zone groups, venue request and individual unit registration OK')

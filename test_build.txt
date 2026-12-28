@@ -19,6 +19,7 @@ src=src.replace('# ASSET_CODE',open('assets.py',encoding='utf-8').read())
 src=src.replace('# PROPERTY_CODE',open('property.py',encoding='utf-8').read())
 src=src.replace('# RENTAL_CODE',open('rentals.py',encoding='utf-8').read())
 src=src.replace('# DETACHED_CODE',open('detached.py',encoding='utf-8').read())
+src=src.replace('# UNITS_CODE',open('units.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 N=types.SimpleNamespace
 class Bills22:
@@ -194,6 +195,7 @@ exec(open('test_assets.txt',encoding='utf-8').read())
 exec(open('test_property.txt',encoding='utf-8').read())
 exec(open('test_rentals.txt',encoding='utf-8').read())
 exec(open('test_detached.txt',encoding='utf-8').read())
+exec(open('test_units.txt',encoding='utf-8').read())
 print('OK')
 open('ts2social.pyc','wb').write(importlib.util.MAGIC_NUMBER+bytes(12)+marshal.dumps(code))
 

@@ -28,7 +28,7 @@ def detached_candidates(state):
     for world in data.get_neighborhoods_proto_buf_gen():
         for lot in world.lots:
             zid=lot.zone_instance_id
-            if not zid or zid in seen or str(zid) in state['buildings']:continue
+            if not zid or zid in seen or unit_reserved(zid) or str(zid) in state['buildings']:continue
             seen.add(zid)
             if not lot.lot_template_id or any(o.household_id for o in lot.lot_owner):continue
             venue=venues.get(lot.venue_key)
@@ -94,7 +94,7 @@ def buy_detached(state,now,people):
             state['status']='игра не подтвердила ставку дома #{}'.format(zid)
             return
         state['buildings'][str(zid)]=dict(units=[zid],owner=buyer.household_id,price=price,
-            detached=True,description=desc)
+            detached=True,description=desc,lot=unit_lot(zid))
         state.update(preferHouse=False,buy=now+7*DAY,status='целый дом #{} оформлен в аренду'.format(zid))
         return
 
