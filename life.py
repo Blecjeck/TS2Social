@@ -357,6 +357,7 @@ def background_one(info,now):
     if changes_enabled and family_enabled:
         guard_effect(family_turn,info,now)
         guard_effect(adoption_turn,info,now)
+    if changes_enabled:guard_effect(accident_turn,info,now)
     fulfill(info,s['activity'],now,s['met'])
     LIFE_STATS['away']+=1
 
@@ -370,6 +371,7 @@ def background_tick(handle):
         # One sixth of the population per hour, no catch-up on loading a save.
         people=tuple(manager.get_all())
         guard_effect(observe_adoptions,now)
+        guard_effect(observe_accident,now)
         try:observe_marriages(people,now)
         except Exception as exc:error(exc)
         for info in people:

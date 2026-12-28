@@ -16,6 +16,8 @@ expected_methods={
     'story_progression/story_progression_rule_set':{'enabled':1,'verify':2,'is_rule_enabled':2},
     'story_progression/story_progression_tracker':{'current_arcs':1,'historical_arcs':1,'can_add_arc':2,'add_arc':2,'cache_active_arcs':1},
     'story_progression/story_progression_arc':{'historical_chapters':1},
+    'story_progression/story_progression_actions/story_progression_action_death':{
+        'setup_story_progression_action':1,'_run_story_progression_action':1},
     'story_progression/story_progression_chapter':{'get_completion_time':1},
     'filters/sim_filter_service':{'submit_filter':17},
     'sims/household':{'story_progression_tracker':1,'free_slot_count':1},
@@ -66,3 +68,8 @@ assert uses_name('story_progression/story_progression_actions/story_progression_
 assert uses_name('story_progression/story_progression_arc','select_candidates','candidate_selection_function')
 assert uses_name('story_progression/story_progression_candidate_selection','__call__','sim_filter')
 print('Adoption selector and receipt fields OK')
+
+death_module='story_progression/story_progression_actions/story_progression_action_death'
+for field in ('_owner_arc','is_death_disabled','_death_type','death_tracker'):
+    assert uses_name(death_module,'_run_story_progression_action',field),field
+print('Accidental death action and guard fields OK')

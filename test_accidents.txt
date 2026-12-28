@@ -1,0 +1,108 @@
+# Synthetic story tracker. No game objects or user saves are touched here.
+death_kind=type('SimStoryArc_AccidentalDeath',(),dict(candidate_selection_function=N(sim_filter='fatal'),
+                                                    required_rules=(story_resource('accident'),)))
+stories['fatal']=death_kind
+assert accident_arc() is death_kind and accident_enabled()
+saved_seed=rank_seed
+assert 0<sum(saved_seed(sid,23,'accidental-death')<ACCIDENT_CHANCE for sid in range(10000))<30
+rank_seed=lambda sid,day,key:0 if key=='accidental-death' else saved_seed(sid,day,key)
+candidate,estate,access=adopter(99801)
+candidate.is_death_disabled=lambda:False
+candidate.death_tracker=N()
+candidate.is_dead=False
+candidate.is_pregnant=False
+adult_age=candidate.age
+def action_for(arc,accept=True):
+    action=SimulatedDeath()
+    action.accept=accept
+    action.calls=0
+    action._owner_arc=arc
+    return action
+def queue_test():
+    accident_turn(candidate,minute)
+    pending_arc=candidate.story_progression_tracker.current_arcs[0]
+    pending_arc.sim_info=candidate
+    return action_for(pending_arc)
+def blocked_test():
+    accident_turn(candidate,minute)
+    assert not book.family.get('accidentPending')
+for owner,key,value in ((native_service,'story_progression_enabled',False),(access,'enabled',False),
+        (access,'disabled',{112}),(candidate,'age',N(name='TEEN')),(candidate,'is_pregnant',True),
+        (candidate,'is_dead',True),(candidate,'is_npc',False),(candidate,'is_human',False),
+        (candidate,'is_instanced',lambda:True),(candidate,'is_death_disabled',lambda:True),
+        (estate,'is_player_household',True),(estate,'hidden',True)):
+    old=getattr(owner,key)
+    setattr(owner,key,value)
+    blocked_test()
+    setattr(owner,key,old)
+estate.is_played_household=True
+blocked_test()
+estate.is_played_household=False
+accept_filter=False
+blocked_test()
+accept_filter=True
+candidate.story_progression_tracker.current_arcs=[object()]
+blocked_test()
+candidate.story_progression_tracker.current_arcs=[]
+dependent=make_info(99802)
+assign(dependent,estate)
+dependent.age=N(name='CHILD')
+blocked_test()
+dependent.is_human=False
+dependent.is_pet=True
+blocked_test()
+dependent.is_human=True
+dependent.is_pet=False
+dependent.age=adult_age
+changes_enabled=False
+blocked_test()
+changes_enabled=True
+cmds['ts2social.accidenttoggle']()
+blocked_test()
+cmds['ts2social.accidenttoggle']()
+access.disabled={109,110,111}
+a1=queue_test()
+assert book.family['accidentLog'][-1][3]=='queued'
+accident_turn(candidate,minute)
+assert candidate.story_progression_tracker.registered==1
+unrelated=death_kind()
+unrelated.sim_info=candidate
+other_action=action_for(unrelated,False)
+assert not other_action._run_story_progression_action() and other_action.calls==1
+assert 'accidentPending' in book.family
+access.disabled={112}
+assert not a1._run_story_progression_action() and not a1.calls and not candidate.is_dead
+assert book.family['accidentLog'][-1][3]=='cancel'
+access.disabled=set()
+candidate.story_progression_tracker.current_arcs=[]
+minute+=DAY
+blocked_test()
+minute+=14*DAY
+a2=queue_test()
+dependent.age=N(name='TEEN')
+assert not a2._run_story_progression_action() and not a2.calls
+dependent.age=adult_age
+candidate.story_progression_tracker.current_arcs=[]
+minute+=15*DAY
+a3=queue_test()
+a3.accept=False
+assert not a3._run_story_progression_action() and a3.calls==1
+assert book.family['accidentLog'][-1][3]=='refused'
+candidate.story_progression_tracker.current_arcs=[]
+minute+=15*DAY
+a4=queue_test()
+service.cb()
+assert book.status=='saved'
+manager=adoption_manager()
+z=object()
+clock()
+assert book.status=='loaded' and accident_binding[1] is a4._owner_arc
+minute+=DAY
+assert a4._run_story_progression_action() and a4.calls==1 and candidate.is_dead
+assert book.family['accidentLog'][-1][3:]==['dead','TEST'] and not book.family.get('accidentPending')
+messages.clear()
+cmds['ts2social.accidents']()
+assert any('Гибель подтверждена' in line for line in messages)
+rank_seed=saved_seed
+assert stats['errors']==0,last_error
+print('Accidents: native queue, rule changes, dependents, unrelated events, cooldown, refusal and reload OK')

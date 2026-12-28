@@ -1,10 +1,10 @@
 # Ask TS4 for effective per-household rules. Never rewrite the game settings.
 STORY_RULES={'friends':'friendshipupdate','romance':'romanceupdate','child':'havechild',
              'career':'joincareer','in':'movein','out':'moveout','quit':'quitcareer','retire':'retire',
-             'adopt':'adoptchild','pet':'adoptpet','horse':'adopthorse'}
+             'adopt':'adoptchild','pet':'adoptpet','horse':'adopthorse','accident':'accidentaldeath'}
 STORY_TITLES={'friends':'дружба','romance':'романтика','child':'дети',
               'career':'найм и повышение','in':'въезд','out':'выезд','quit':'увольнение','retire':'пенсия',
-              'adopt':'усыновление','pet':'кошки и собаки','horse':'лошади'}
+              'adopt':'усыновление','pet':'кошки и собаки','horse':'лошади','accident':'несчастные случаи'}
 story_catalog={}
 story_blocks={}
 story_lookup_time=None
@@ -23,17 +23,17 @@ def story_resource(key):
         story_lookup_time=minute
     return story_catalog.get(key)
 
-def story_busy(owner,now):
+def story_busy(owner,now,ignore=None):
     tracker=owner.story_progression_tracker
     if tracker is None:return 'нет данных событий'
-    if tracker.current_arcs:return 'идёт событие'
+    if any(arc is not ignore for arc in tracker.current_arcs):return 'идёт событие'
     for arc in tracker.historical_arcs:
         for chapter in arc.historical_chapters:
             end=chapter.get_completion_time()
             if end is not None and 0<=now-end.absolute_minutes()<DAY:return 'пауза после события'
     return ''
 
-def story_reason(key,*people):
+def story_reason(key,*people,ignore=None):
     try:
         svc=services.get_story_progression_service()
         if svc is None:return 'нет службы'
@@ -58,7 +58,7 @@ def story_reason(key,*people):
                     if member is person:continue
                     reason=story_busy(member,now)
                     if reason:return reason
-            reason=story_busy(person,now)
+            reason=story_busy(person,now,ignore)
             if reason:return reason
         return ''
     except Exception as exc:

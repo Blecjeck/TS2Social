@@ -75,16 +75,16 @@ def adoption_options(info,now,members,arcs):
             options.append((roll/chance,-score,key,kind))
     return sorted(options)
 
-def adoption_candidate(info,arc):
+def native_story_candidate(info,arc):
     tracker=info.story_progression_tracker
     if not tracker.can_add_arc(arc) or not info.household.story_progression_rule_set.verify(arc.required_rules):return False
     selector=arc.candidate_selection_function
     test=getattr(selector,'sim_filter',None)
     if test is not None:
         result=services.sim_filter_service().submit_filter(test,callback=None,sim_constraints=(info.sim_id,),
-            required_story_progression_arc=arc,allow_yielding=False,gsi_source_fn=lambda:'TS2 Social adoption')
+            required_story_progression_arc=arc,allow_yielding=False,gsi_source_fn=lambda:'TS2 Social candidate')
         return any(row.sim_info is info and row.score>0 for row in result or ())
-    if 'selectsimcandidatefromdemographiclist' in label(selector):
+    if callable(getattr(arc,'select_candidates',None)):
         candidate,_,_=arc.select_candidates([info],[],[])
         return candidate is info
     return False
@@ -111,7 +111,7 @@ def adoption_turn(info,now):
     book.family['stamp']=now
     for _,__,key,kind in adoption_options(info,now,members,arcs):
         arc=arcs[kind]
-        if not adoption_candidate(info,arc):continue
+        if not native_story_candidate(info,arc):continue
         if str(info.household_id)!=hid or not family_ready(info) or not story_allow(key,info) or not adoption_home(info):return
         tracker=info.story_progression_tracker
         if not tracker.can_add_arc(arc):return

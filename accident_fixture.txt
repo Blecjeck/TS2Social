@@ -1,0 +1,10 @@
+class SimulatedDeath:
+    def _run_story_progression_action(self):
+        self.calls+=1
+        if self.accept:
+            self._owner_arc.sim_info.is_dead=True
+            self._death_type=N(name='TEST')
+        return self.accept
+sys.modules['story_progression.story_progression_actions.story_progression_action_death']=N(DeathStoryProgressionAction=SimulatedDeath)
+sys.modules['story_progression.story_progression_result']=N(StoryProgressionResultType=N(FAILED_TESTS=False),
+    StoryProgressionResult=lambda result,reason:result)
