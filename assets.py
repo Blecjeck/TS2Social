@@ -63,6 +63,7 @@ def asset_undo(tx):
             if src.funds.money>balance:src.funds.try_remove(src.funds.money-balance,reason=src.funds.funds_transfer_loss_reason)
             if old.funds.money<before:old.funds.add(before-old.funds.money,reason=old.funds.funds_transfer_gain_reason)
         if p.household is src:estate_switch(p,src,old)
+    tx.pop('property',None)
     tx['assets']=[]
 
 def asset_commit(tx):
@@ -128,20 +129,25 @@ def settle_assets(tx,native_care):
     business=service.get_business_manager_for_sim(owner.sim_id)
     members=[p for p in src.sim_info_gen() if p is not owner]
     residents=[p for p in heirs if grown(p) and p.household is src]
-    if not members and not native_care:
+    rented=str(src.home_zone_id) in book.family.get('properties',{})
+    if not members and not native_care and not rented and not managers and not business:
+        secondary_home(tx,heirs)
+    if not members and not native_care and not rented and not tx.get('property'):
         for p in heirs:
             if grown(p) and asset_move_allowed(tx,p):
                 asset_move(tx,p)
                 residents.append(p)
                 members.append(p)
                 break
+    if not members and not rented and not native_care and not tx.get('property') and (managers or business):
+        secondary_home(tx,heirs)
     if residents:
         heir=residents[0]
-        if src.home_zone_id:tx['assets'].append((heir.sim_id,'жильё и обстановка',src.home_zone_id))
+        if src.home_zone_id and not rented:tx['assets'].append((heir.sim_id,'жильё и обстановка',src.home_zone_id))
         lots=sum(1 for m in managers.values() if getattr(m,'business_zone_id',0))
         if lots:tx['assets'].append((heir.sim_id,'предприятия семьи',lots))
         if not empty_inventory(src):tx['assets'].append((heir.sim_id,'багаж сохранён в семье',1))
-    elif not members and (src.home_zone_id or managers):
+    elif not members and not rented and not tx.get('property') and (src.home_zone_id or managers):
         tx['notes'].append('нет преемника для участка или бизнеса')
     if business:
         from business.business_enums import BusinessType

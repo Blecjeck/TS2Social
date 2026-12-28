@@ -1,5 +1,6 @@
 # Settlement must run before the last adult leaves and before TS4 clears family links.
 assert estate_installed
+services.get_plex_service=lambda:N(is_zone_a_plex=lambda zid:True)
 services.business_service=lambda:N(get_business_managers_for_household=lambda hid:None,get_business_manager_for_sim=lambda sid:None)
 service.get_household_proto_buff=lambda hid:None
 sys.modules['sims.funds'].transfer_funds=pay

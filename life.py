@@ -383,6 +383,7 @@ def background_tick(handle):
                     check_life(info,personal(info,now),now)
                 else:background_one(info,now)
             except Exception as exc:error(exc)
+        guard_effect(process_properties,now,people)
         process_homes(now)
         process_support(now)
     except Exception as exc:error(exc)

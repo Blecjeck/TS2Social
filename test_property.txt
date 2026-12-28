@@ -1,0 +1,99 @@
+# Secondary houses use real occupancy and payments, never a second primary address.
+zones21,plots21,homes21={},{},{}
+service.get_zone_proto_buff=zones21.get
+service.get_neighborhood_proto_buff=lambda area:N(lots=list(plots21.values()))
+services.get_plex_service=lambda:N(is_zone_a_plex=lambda zid:False)
+sys.modules['build_buy'].get_lot_value=lambda zid,furnished:20000
+services.business_service=lambda:N(get_business_managers_for_household=lambda hid:None,
+    get_business_manager_for_zone=lambda zid:None,get_business_manager_for_sim=lambda sid:None)
+services.household_manager=lambda:N(get=homes21.get,get_by_home_zone_id=lambda zid:next(
+    (h for h in homes21.values() if h.home_zone_id==zid),None))
+def clear21(zid):
+    zones21[zid].household_id=0
+    plots21[zid].lot_owner=[]
+services.get_zone_manager=lambda:N(clear_lot_ownership=clear21)
+def create21(i,budget):
+    src=house(i,0)
+    src.home_zone_id=i
+    owner=house(i+1,budget)
+    owner.home_zone_id=i+1
+    homes21[i+1]=owner
+    heir=relative(i*10,owner)
+    person=relative(i*10+1,src,offspring=(heir.sim_id,))
+    zones21[i]=N(household_id=i,neighborhood_id=1)
+    plots21[i]=N(zone_instance_id=i,lot_template_id=1,venue_key=1,lot_owner=[N(household_id=i)])
+    pass_away(person)
+    assert str(i) in book.family['properties'],(last_error,book.family['estates'][-1])
+    assert owner.home_zone_id==i+1
+    return heir
+def customer21(i,budget):
+    home=house(i,budget)
+    home.home_zone_id=0
+    home.available_to_populate_zone=lambda:True
+    def move(zid):
+        assert not zones21[zid].household_id
+        home.home_zone_id=zid
+        zones21[zid].household_id=i
+        plots21[zid].lot_owner=[N(household_id=i)]
+    home.move_into_zone=move
+    homes21[i]=home
+    return relative(i*10,home)
+landlord=create21(7100,30000)
+tenant=customer21(7102,5000)
+tenant.household.story_progression_rule_set.disabled={105}
+process_properties(minute,[tenant])
+row21=book.family['properties']['7100']
+assert row21['mode']=='rent' and not row21['tenant'],(row21,last_error)
+tenant.household.story_progression_rule_set.disabled.clear()
+minute+=DAY
+process_properties(minute,[tenant])
+assert tenant.household.home_zone_id==7100 and row21['tenant']==7102,(row21,last_error)
+assert (tenant.household.funds.money,landlord.household.funds.money)==(4800,30200)
+service.cb()
+manager=adoption_manager()
+z=object()
+clock()
+assert book.status=='loaded' and book.family['properties']['7100']['tenant']==7102
+process_properties(minute,[tenant])
+assert tenant.household.funds.money==4800
+minute+=7*DAY
+process_properties(minute,[tenant])
+assert (tenant.household.funds.money,landlord.household.funds.money)==(4600,30400)
+tenant.household.funds.money=1050
+minute+=7*DAY
+process_properties(minute,[tenant])
+assert tenant.household.funds.money==1050 and landlord.household.funds.money==30400
+seller=create21(7200,1200)
+buyer=customer21(7202,30000)
+process_properties(minute,[buyer])
+assert '7200' not in book.family['properties'] and buyer.household.home_zone_id==7200
+assert (seller.household.funds.money,buyer.household.funds.money)==(21200,10000)
+waiting=create21(7300,1200)
+for j in range(7):
+    process_properties(minute,[])
+    minute+=DAY
+assert book.family['properties']['7300']['mode']=='rent'
+zones21[7300].household_id=5678
+process_properties(minute,[buyer])
+assert '7300' not in book.family['properties'] and zones21[7300].household_id==5678
+newcomer=customer21(7400,5000)
+newcomer.household.move_into_zone=lambda zid:None
+try:property_payment(newcomer.household,waiting.household,200,7300)
+except RuntimeError:pass
+else:raise AssertionError('unconfirmed move')
+assert newcomer.household.funds.money==5000 and waiting.household.funds.money==1200
+# Inherit an existing rental contract without billing the tenant twice.
+next_owner=relative(71009,landlord.household)
+landlord.genealogy.get_children_sim_ids_gen=lambda:(next_owner.sim_id,)
+pass_away(landlord)
+assert book.family['properties']['7100']['owner']==next_owner.sim_id
+assert book.family['properties']['7100']['tenant']==7102 and tenant.household.funds.money==1050
+next_owner.household.is_player_household=True
+tenant.household.funds.money=3000
+minute+=7*DAY
+process_properties(minute,[tenant])
+assert tenant.household.funds.money==3000
+messages.clear()
+cmds['ts2social.properties']()
+assert any('продажа' in line for line in messages) and stats['errors']==0,(last_error,messages)
+print('Second home: sale, lease, live rules, weekly rent, reserve, reload, fallback, occupancy and refund OK')

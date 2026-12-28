@@ -211,6 +211,7 @@ def settle_estate(tx):
 
 def record_estate(tx):
     asset_commit(tx)
+    guard_effect(inherit_titles,tx)
     owner,now=tx['owner'],tx['time']
     book.family['stamp']=now
     settled=book.family.setdefault('settled',{})
@@ -288,6 +289,6 @@ def report_estates(out,care):
         lines=[title(p)+' → '+title(g) for p,g in moves] if care else [
             ', '.join(title(i) for i in ids)+' — '+str(amount)+' §' for ids,amount in paid]
         if care=='assets':
-            lines=[title(i)+' — '+kind+(' #'+str(value) if kind=='жильё и обстановка' else ' ×'+str(value))
+            lines=[title(i)+' — '+kind+(' #'+str(value) if kind in ('жильё и обстановка','второй дом') else ' ×'+str(value))
                    for i,kind,value in (extra[0] if extra else [])]
         out('День {} | {} | {}'.format(stamp//DAY+1,name,' | '.join(lines+notes) or 'без передачи'))
