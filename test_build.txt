@@ -12,6 +12,7 @@ src=src.replace('# RELATION_CODE',open('relations.py',encoding='utf-8').read())
 src=src.replace('# CHEMISTRY_CODE',open('chemistry.py',encoding='utf-8').read())
 src=src.replace('# NEIGHBORHOOD_CODE',open('neighborhood.py',encoding='utf-8').read())
 src=src.replace('# EMPLOYMENT_CODE',open('employment.py',encoding='utf-8').read())
+src=src.replace('# ADOPTION_CODE',open('adoption.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 N=types.SimpleNamespace
 class Population:
@@ -175,6 +176,7 @@ exec(open('test_chemistry.txt',encoding='utf-8').read())
 exec(open('test_dlc.txt').read())
 exec(open('test_stories.txt',encoding='utf-8').read())
 exec(open('test_employment.txt',encoding='utf-8').read())
+exec(open('test_adoption.txt',encoding='utf-8').read())
 print('OK')
 open('ts2social.pyc','wb').write(importlib.util.MAGIC_NUMBER+bytes(12)+marshal.dumps(code))
 

@@ -354,7 +354,9 @@ def background_one(info,now):
         if age_name(info)=='child':pool=[k for k in pool if k in ('homework','read','tv','chess','play','game','piano','dance')] or ['play']
         s['activity']=choose_pastime(info,pool,period,(values,decision),s.get('activity'))
     if changes_enabled:apply_progress(info,s,now)
-    if changes_enabled and family_enabled:guard_effect(family_turn,info,now)
+    if changes_enabled and family_enabled:
+        guard_effect(family_turn,info,now)
+        guard_effect(adoption_turn,info,now)
     fulfill(info,s['activity'],now,s['met'])
     LIFE_STATS['away']+=1
 
@@ -367,6 +369,7 @@ def background_tick(handle):
         LIFE_STATS['ticks']+=1
         # One sixth of the population per hour, no catch-up on loading a save.
         people=tuple(manager.get_all())
+        guard_effect(observe_adoptions,now)
         try:observe_marriages(people,now)
         except Exception as exc:error(exc)
         for info in people:

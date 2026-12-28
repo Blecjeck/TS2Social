@@ -1,0 +1,171 @@
+# Exercise the real lookup and native queue boundary with synthetic households.
+def adoption_manager():
+    m=Population()
+    m.get=lambda sid:next((p for p in population if p.sim_id==sid),None)
+    m.get_all=lambda:population
+    return m
+manager=adoption_manager()
+services.current_zone_id=lambda:77
+services.business_service=lambda:N(get_business_managers_for_household=lambda hid:None)
+services.hidden_sim_service=lambda:N(is_hidden=lambda sid:False)
+services.active_household_id=lambda:999
+sys.modules['sims4.resources'].Types.STORY_ARC=88
+ui[102]=type('StoryProgressionRuleDisplayInfo_RomanceUpdate',(),{'guid64':102})
+story_catalog.clear()
+story_lookup_time=None
+core_manager=services.get_instance_manager
+stories={}
+for category,options in ADOPT_KINDS.items():
+    for option in options:
+        stories[option]=type('SimStoryArc_ChildrenStories_AdoptA'+option,(),dict(
+            candidate_selection_function=N(sim_filter=option),required_rules=(story_resource(category),)))
+services.get_instance_manager=lambda t:N(types=stories) if t==88 else core_manager(t)
+assert len(adoption_arcs())==9
+native_calls=[]
+def native_filter(test,callback,sim_constraints,required_story_progression_arc,allow_yielding,gsi_source_fn):
+    assert callback is None and not allow_yielding and len(sim_constraints)==1
+    assert required_story_progression_arc is stories[test]
+    who=manager.get(sim_constraints[0])
+    return [N(sim_info=who,score=1)] if accept_filter else []
+services.sim_filter_service=lambda:N(submit_filter=native_filter)
+accept_filter=True
+class AdoptionTracker:
+    def __init__(self):
+        self.current_arcs=[]
+        self.historical_arcs=[]
+        self.accept=True
+        self.registered=0
+    def can_add_arc(self,arc):return not self.current_arcs
+    def add_arc(self,arc,zone_candidate):
+        if not self.accept:return False
+        assert not self.current_arcs and zone_candidate is None
+        native_calls.append(arc)
+        self.current_arcs.append(arc())
+        return True
+    def cache_active_arcs(self):self.registered+=1
+    def finish(self,member_id):
+        arc=self.current_arcs.pop()
+        stamp=minute
+        arc.historical_chapters=[N(get_completion_time=lambda:N(absolute_minutes=lambda:stamp),
+                                    _story_progression_actions=[N(_new_family_member_id=member_id)])]
+        self.historical_arcs.append(arc)
+def adopter(sid):
+    person=make_info(sid)
+    home=Home(sid+100,9000,25)
+    assign(person,home)
+    person.story_progression_tracker=AdoptionTracker()
+    person.spouse_sim_id=0
+    person.get_traits=lambda:[obj('trait_FamilyOriented'),obj('trait_CatLover')]
+    return person,home,home.story_progression_rule_set
+minute=(minute//DAY+20)*DAY+600
+saved_seed=rank_seed
+def adoption_seed(sid,period,key):
+    if key.startswith(('adopt-','species-')):return 0
+    return saved_seed(sid,period,key)
+rank_seed=adoption_seed
+parent,home,policy=adopter(99401)
+policy.disabled={109,110,111}
+adoption_turn(parent,minute)
+assert not native_calls
+policy.disabled={103,110,111}
+minute+=DAY
+for obj0,field,val in ((home,'free_slot_count',0),(home,'home_zone_id',0),(home,'is_player_household',True),
+                        (native_service,'story_progression_enabled',False),(policy,'enabled',False)):
+    original=getattr(obj0,field)
+    setattr(obj0,field,val)
+    adoption_turn(parent,minute)
+    assert not native_calls
+    setattr(obj0,field,original)
+home.scenario_tracker=N(active_scenario=object())
+adoption_turn(parent,minute)
+assert not native_calls
+home.scenario_tracker.active_scenario=None
+family_enabled=False
+adoption_turn(parent,minute)
+family_enabled=True
+changes_enabled=False
+adoption_turn(parent,minute)
+changes_enabled=True
+assert not native_calls
+parent.is_pregnant=True
+adoption_turn(parent,minute)
+assert not native_calls
+parent.is_pregnant=False
+accept_filter=False
+adoption_turn(parent,minute)
+assert not native_calls
+accept_filter=True
+minute+=DAY
+parent.story_progression_tracker.accept=False
+adoption_turn(parent,minute)
+assert not native_calls and not book.family.get('adoptPending')
+parent.story_progression_tracker.accept=True
+minute+=DAY
+adoption_turn(parent,minute)
+assert native_calls==[stories['baby']] and parent.story_progression_tracker.registered==1
+assert book.family['adoptionLog'][-1][3]=='queued'
+adoption_turn(parent,minute)
+service.cb()
+assert book.status=='saved'
+manager=adoption_manager()
+z=object()
+clock()
+assert book.status=='loaded' and str(home.id) in book.family['adoptPending']
+minute+=DAY
+observe_adoptions(minute)
+assert len(native_calls)==1 and book.family['adoptionLog'][-1][3]=='queued'
+newborn=make_info(99402)
+newborn.age=N(name='BABY')
+assign(newborn,home)
+parent.genealogy.get_children_sim_ids_gen=lambda:[newborn.sim_id]
+parent.story_progression_tracker.finish(newborn.sim_id)
+observe_adoptions(minute)
+observe_adoptions(minute)
+assert book.family['adoptionLog'][-1][3:]==['done',newborn.sim_id]
+assert not book.family['adoptPending']
+minute+=2*DAY
+adoption_turn(parent,minute)
+assert len(native_calls)==1
+for idx,(name,species,allowed) in enumerate((('cat','CAT',110),('dog_big','DOG',110),('horse_adult','HORSE',111))):
+    minute+=2*DAY
+    keeper,h,r=adopter(99501+idx)
+    if species=='DOG':keeper.get_traits=lambda:[obj('trait_DogLover')]
+    r.disabled={109,110,111}-{allowed}
+    adoption_turn(keeper,minute)
+    assert native_calls[-1] is stories[name],name
+    pet=make_info(99601+idx)
+    pet.is_human=False
+    pet.is_pet=True
+    pet.species=N(name=species)
+    assign(pet,h)
+    keeper.story_progression_tracker.finish(pet.sim_id)
+    observe_adoptions(minute)
+    assert book.family['adoptionLog'][-1][3:]==['done',pet.sim_id]
+minute+=2*DAY
+keeper,h,r=adopter(99701)
+r.disabled={109,111}
+adoption_turn(keeper,minute)
+keeper.story_progression_tracker.current_arcs.clear()
+assign(pet,h)
+pet.species=N(name='CAT')
+minute+=4*DAY
+observe_adoptions(minute)
+assert book.family['adoptionLog'][-1][3]=='unknown'
+stories={k:v for k,v in stories.items() if k in ADOPT_KINDS['adopt']}
+adoption_catalog.clear()
+assert len(adoption_arcs())==3
+base,basehome,basepolicy=adopter(99702)
+basepolicy.disabled={109}
+before=len(native_calls)
+adoption_turn(base,minute)
+assert len(native_calls)==before
+basepolicy.disabled.clear()
+minute+=DAY
+adoption_turn(base,minute)
+assert len(native_calls)==before+1 and native_calls[-1] is stories['baby']
+messages.clear()
+cmds['ts2social.adoptions']('99401')
+assert any('99402' in line or '9402' in line for line in messages),messages
+rank_seed=saved_seed
+assert stats['errors']==0,last_error
+print('Adoption: child, cat, dog, horse, family permissions, capacity, filter rejection, native receipts and reload OK')

@@ -1,8 +1,10 @@
-# Ask TS4 for effective per-household rules. Do not change options or native arcs.
+# Ask TS4 for effective per-household rules. Never rewrite the game settings.
 STORY_RULES={'friends':'friendshipupdate','romance':'romanceupdate','child':'havechild',
-             'career':'joincareer','in':'movein','out':'moveout','quit':'quitcareer','retire':'retire'}
+             'career':'joincareer','in':'movein','out':'moveout','quit':'quitcareer','retire':'retire',
+             'adopt':'adoptchild','pet':'adoptpet','horse':'adopthorse'}
 STORY_TITLES={'friends':'дружба','romance':'романтика','child':'дети',
-              'career':'найм и повышение','in':'въезд','out':'выезд','quit':'увольнение','retire':'пенсия'}
+              'career':'найм и повышение','in':'въезд','out':'выезд','quit':'увольнение','retire':'пенсия',
+              'adopt':'усыновление','pet':'кошки и собаки','horse':'лошади'}
 story_catalog={}
 story_blocks={}
 story_lookup_time=None
@@ -101,5 +103,5 @@ def report_stories(out,suffix):
             reason=story_reason(None,p)
             out(display_name(p)+' | '+(reason or 'семья включена'))
             if not reason:
-                out(' | '.join(title+(' −' if story_reason(key,p) else ' +') for key,title in STORY_TITLES.items()))
+                out(' | '.join(title+(' н/д' if not story_resource(key) else ' −' if story_reason(key,p) else ' +') for key,title in STORY_TITLES.items()))
     except Exception as exc:out('Проверка недоступна — '+type(exc).__name__+' '+str(exc)[:64])

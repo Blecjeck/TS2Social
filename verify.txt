@@ -11,13 +11,14 @@ import marshal,types
 expected_methods={
     'autonomy/autonomy_modes':{'_create_and_score_mixers':4,'_calculate_interaction_score':8},
     'interactions/base/interaction':{'_trigger_interaction_complete_test_event':1},
-    'services/__init__':{'get_story_progression_service':0,'get_career_service':0},
+    'services/__init__':{'get_story_progression_service':0,'get_career_service':0,'sim_filter_service':1},
     'story_progression/story_progression_service':{'story_progression_enabled':1},
     'story_progression/story_progression_rule_set':{'enabled':1,'verify':2,'is_rule_enabled':2},
-    'story_progression/story_progression_tracker':{'current_arcs':1,'historical_arcs':1},
+    'story_progression/story_progression_tracker':{'current_arcs':1,'historical_arcs':1,'can_add_arc':2,'add_arc':2,'cache_active_arcs':1},
     'story_progression/story_progression_arc':{'historical_chapters':1},
     'story_progression/story_progression_chapter':{'get_completion_time':1},
-    'sims/household':{'story_progression_tracker':1},
+    'filters/sim_filter_service':{'submit_filter':17},
+    'sims/household':{'story_progression_tracker':1,'free_slot_count':1},
     'sims/sim_info':{'story_progression_tracker':1,'is_in_travel_group':2,'travel_group_id':1},
     'careers/career_tracker':{'add_career':18,'remove_career':6,'retire_career':2,'retirement':1,'has_custom_career':1},
     'careers/career_service':{'get_career_list':1,'is_sim_info_in_pending_career_event':3},
@@ -49,3 +50,19 @@ for method,keys in keywords.items():
     assert any(f.co_name==method and keys.issubset(f.co_varnames[:f.co_argcount+f.co_kwonlyargcount])
                for f in functions_in(tracker)),method
 print('Native career call keywords OK')
+
+filters=marshal.loads(game.get_data('filters/sim_filter_service.pyc')[16:])
+required={'sim_constraints','callback','allow_yielding','required_story_progression_arc','gsi_source_fn'}
+assert any(f.co_name=='submit_filter' and required.issubset(f.co_varnames[:f.co_argcount]) for f in functions_in(filters))
+print('Adoption filter keywords OK')
+
+# The optional confirmation log reads the native receipt, never writes tracker internals.
+def uses_name(module,method,attribute):
+    code=marshal.loads(game.get_data(module+'.pyc')[16:])
+    return any(f.co_name==method and attribute in f.co_names for f in functions_in(code))
+assert uses_name('story_progression/story_progression_chapter','save','_story_progression_actions')
+assert uses_name('story_progression/story_progression_actions/story_progression_action_family',
+                 '_run_story_progression_action','_new_family_member_id')
+assert uses_name('story_progression/story_progression_arc','select_candidates','candidate_selection_function')
+assert uses_name('story_progression/story_progression_candidate_selection','__call__','sim_filter')
+print('Adoption selector and receipt fields OK')
