@@ -1,0 +1,14 @@
+class EstateHousehold:
+    def remove_sim_info(self,sim_info,destroy_if_empty_household=True,process_events=True,assign_to_none=True):
+        if getattr(self,'reject_death',False):raise RuntimeError('mock death cancelled')
+        sim_info.household=None
+        sim_info.household_id=0
+class EstateDeath:
+    def __init__(self,p):self._sim_info=p
+    def _set_death_type(self,death_type,is_off_lot_death=True,remove_from_household=True,set_to_min_lod=False):
+        p=self._sim_info
+        if remove_from_household:p.household.remove_sim_info(p,destroy_if_empty_household=True)
+        p.is_dead=True
+        return 'native'
+sys.modules['interactions.utils.death']=N(DeathTracker=EstateDeath)
+sys.modules['sims.household']=N(Household=EstateHousehold)

@@ -49,6 +49,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # EMPLOYMENT_CODE
 # ADOPTION_CODE
 # ACCIDENT_CODE
+# ESTATE_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -329,6 +330,7 @@ def factor(sim,k,target,now,name=''):
         weight*=1+0.10*age_bias+0.15*goal_bias
     other=getattr(target,'sim_info',None)
     partner=getattr(other,'sim_id',None)
+    if k in ('baby','toddler','petcare','comfort','hug','play') and guardian_care(info,other):weight*=1.3
     if k in SOCIAL and other and other.is_human and partner!=info.sim_id:
         if partner not in bonds:
             tracker=info.relationship_tracker
@@ -444,7 +446,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.18 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.19 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -550,6 +552,14 @@ def install():
         global changes_enabled
         changes_enabled=not changes_enabled
         report_changes(commands.CheatOutput(_connection))
+
+    @commands.Command('ts2social.inheritance',command_type=commands.CommandType.Live)
+    def show_estates(_connection=None):
+        report_estates(commands.CheatOutput(_connection),False)
+
+    @commands.Command('ts2social.guardians',command_type=commands.CommandType.Live)
+    def show_guardians(_connection=None):
+        report_estates(commands.CheatOutput(_connection),True)
 
     @commands.Command('ts2social.accidents',command_type=commands.CommandType.Live)
     def show_accidents(_connection=None):
@@ -664,4 +674,7 @@ except Exception as exc:error(exc)
 
 
 try:install_accident_guard()
+except Exception as exc:error(exc)
+
+try:install_estates()
 except Exception as exc:error(exc)

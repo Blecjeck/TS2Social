@@ -11,7 +11,7 @@ import marshal,types
 expected_methods={
     'autonomy/autonomy_modes':{'_create_and_score_mixers':4,'_calculate_interaction_score':8},
     'interactions/base/interaction':{'_trigger_interaction_complete_test_event':1},
-    'services/__init__':{'get_story_progression_service':0,'get_career_service':0,'sim_filter_service':1},
+    'services/__init__':{'get_story_progression_service':0,'get_career_service':0,'sim_filter_service':1,'get_will_service':0},
     'story_progression/story_progression_service':{'story_progression_enabled':1},
     'story_progression/story_progression_rule_set':{'enabled':1,'verify':2,'is_rule_enabled':2},
     'story_progression/story_progression_tracker':{'current_arcs':1,'historical_arcs':1,'can_add_arc':2,'add_arc':2,'cache_active_arcs':1},
@@ -20,7 +20,12 @@ expected_methods={
         'setup_story_progression_action':1,'_run_story_progression_action':1},
     'story_progression/story_progression_chapter':{'get_completion_time':1},
     'filters/sim_filter_service':{'submit_filter':17},
-    'sims/household':{'story_progression_tracker':1,'free_slot_count':1},
+    'sims/household':{'story_progression_tracker':1,'free_slot_count':1,'remove_sim_info':5,'can_add_sim_info':2},
+    'interactions/utils/death':{'_set_death_type':5},
+    'wills/will_service':{'get_household_will':2},
+    'wills/will':{'get_simoleon_distributions':1,'get_charity_distribution':1,'get_dependent_distributions':1},
+    'sims/genealogy_tracker':{'get_children_sim_ids_gen':1,'get_parent_sim_ids_gen':1,
+        'get_siblings_sim_ids_gen':1,'get_grandparent_sim_ids_gen':1},
     'sims/sim_info':{'story_progression_tracker':1,'is_in_travel_group':2,'travel_group_id':1},
     'careers/career_tracker':{'add_career':18,'remove_career':6,'retire_career':2,'retirement':1,'has_custom_career':1},
     'careers/career_service':{'get_career_list':1,'is_sim_info_in_pending_career_event':3},
@@ -73,3 +78,7 @@ death_module='story_progression/story_progression_actions/story_progression_acti
 for field in ('_owner_arc','is_death_disabled','_death_type','death_tracker'):
     assert uses_name(death_module,'_run_story_progression_action',field),field
 print('Accidental death action and guard fields OK')
+
+assert uses_name('interactions/utils/death','_set_death_type','remove_sim_info')
+assert uses_name('interactions/utils/death','_set_death_type','finalize_will')
+print('Estate handoff and will service OK')

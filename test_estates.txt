@@ -1,0 +1,144 @@
+# Settlement must run before the last adult leaves and before TS4 clears family links.
+assert estate_installed
+sys.modules['sims.funds'].transfer_funds=pay
+services.household_manager=lambda:N(switch_sim_from_household_to_target_household=swap)
+services.get_will_service=lambda:None
+class ProbateHome(Home,EstateHousehold):
+    def can_add_sim_info(self,who):return self.free_slot_count>0
+def house(i,cash=100):
+    h=ProbateHome(i,cash,10)
+    def remove_cash(value,reason):
+        h.funds.money-=value
+        return True
+    h.funds.funds_transfer_loss_reason=0
+    h.funds.try_remove=remove_cash
+    return h
+def relative(sid,h,age='ADULT',parents=(),offspring=(),siblings=(),grandparents=()):
+    p=make_info(sid)
+    assign(p,h)
+    p.age=N(name=age)
+    p.spouse_sim_id=0
+    p.is_dead=False
+    p.is_pet=age=='PET'
+    p.is_human=not p.is_pet
+    p.genealogy=N(get_parent_sim_ids_gen=lambda:parents,get_children_sim_ids_gen=lambda:offspring,
+                  get_siblings_sim_ids_gen=lambda:siblings,get_grandparent_sim_ids_gen=lambda:grandparents)
+    return p
+def pass_away(p):
+    assert EstateDeath(p)._set_death_type(1)=='native' and p.is_dead
+minute+=DAY
+src0,home1,home2=house(5011,10001),house(5012),house(5013)
+decedent=relative(101001,src0,offspring=(101002,101003))
+son=relative(101002,home1)
+daughter=relative(101003,home2)
+pass_away(decedent)
+assert [h.funds.money for h in (src0,home1,home2)]==[0,5101,5100]
+assert len(book.family['estates'][-1][4])==2
+assign(decedent,src0)
+decedent.is_dead=False
+src0.funds.money=1000
+pass_away(decedent)
+assert src0.funds.money==1000
+src1=house(5014,12000)
+widow=relative(101004,src1)
+owner1=relative(101005,src1,offspring=(son.sim_id,))
+owner1.spouse_sim_id=widow.sim_id
+pass_away(owner1)
+assert src1.funds.money==9000 and home1.funds.money==8101
+src2,grandhome=house(5015,20000),house(5016,500)
+grand=relative(101006,grandhome)
+mom=relative(101007,src2,parents=(grand.sim_id,),offspring=(101008,101009))
+kid1=relative(101008,src2,'TODDLER',parents=(mom.sim_id,),grandparents=(grand.sim_id,))
+kid2=relative(101009,src2,'CHILD',parents=(mom.sim_id,),grandparents=(grand.sim_id,))
+cat=relative(101010,src2,'PET')
+pass_away(mom)
+assert all(p.household is grandhome and guardian_care(grand,p) for p in (kid1,kid2,cat))
+assert grandhome.funds.money==20500 and src2.funds.money==0
+assert set(kid1.genealogy.get_parent_sim_ids_gen())=={mom.sim_id}
+src3=house(5017,4000)
+parent0=relative(101011,src3,parents=(grand.sim_id,),offspring=(101012,))
+little=relative(101012,src3,'CHILD',parents=(parent0.sim_id,son.sim_id),grandparents=(grand.sim_id,))
+pass_away(parent0)
+assert little.household is home1 and guardian_care(son,little)
+src4=house(5018,10000)
+owner4=relative(101013,src4,siblings=(grand.sim_id,))
+pup=relative(101014,src4,'PET')
+grandhome.free_slot_count=0
+pass_away(owner4)
+assert pup.household is src4 and grandhome.funds.money==30500
+grandhome.free_slot_count=8
+will=N(get_simoleon_distributions=lambda:{1:50},get_charity_distribution=lambda:0,
+       get_dependent_distributions=lambda:{1:2})
+services.get_will_service=lambda:N(get_household_will=lambda hid:will)
+src5=house(5019,9000)
+owner5=relative(101015,src5,siblings=(grand.sim_id,))
+pet5=relative(101016,src5,'PET')
+pass_away(owner5)
+assert src5.funds.money==9000 and pet5.household is src5
+will.get_dependent_distributions=lambda:{}
+owner6=relative(101017,src5,siblings=(grand.sim_id,))
+pass_away(owner6)
+assert src5.funds.money==9000 and pet5.household is grandhome
+services.get_will_service=lambda:None
+src6=house(5020,4000)
+owner7=relative(101018,src6,siblings=(grand.sim_id,))
+pet6=relative(101019,src6,'PET')
+src6.reject_death=True
+before=grandhome.funds.money
+try:pass_away(owner7)
+except RuntimeError:pass
+else:raise AssertionError('Expected native abort')
+assert not owner7.is_dead and pet6.household is src6 and src6.funds.money==4000 and grandhome.funds.money==before,(last_error,pet6.household.id,src6.funds.money,grandhome.funds.money,before)
+src6.reject_death=False
+src6.is_player_household=True
+pass_away(owner7)
+assert pet6.household is src6 and src6.funds.money==4000
+src7=house(5021,4000)
+owner8=relative(101020,src7,siblings=(grand.sim_id,))
+pet7=relative(101021,src7,'PET')
+sys.modules['sims.funds'].transfer_funds=reject
+tx=estate_start(owner8)
+assert tx
+errors_before=stats['errors']
+pass_away(owner8)
+assert stats['errors']==errors_before+1 and src7.funds.money==4000 and grandhome.funds.money==before
+assert pet7.household is grandhome
+sys.modules['sims.funds'].transfer_funds=pay
+def broken_switch(p,src,dst,destroy_if_empty_household,reason):
+    swap(p,src,dst,destroy_if_empty_household,reason)
+    if p.sim_id==101024 and dst is grandhome:raise RuntimeError('simulated interruption')
+services.household_manager=lambda:N(switch_sim_from_household_to_target_household=broken_switch)
+src8=house(5022,0)
+owner9=relative(101022,src8,siblings=(grand.sim_id,))
+pets8=[relative(sid,src8,'PET') for sid in (101023,101024)]
+pass_away(owner9)
+assert all(p.household is src8 for p in pets8)
+assert stats['errors']==errors_before+2
+services.household_manager=lambda:N(switch_sim_from_household_to_target_household=swap)
+src9=house(5023,0)
+owner10=relative(101025,src9,offspring=(101027,))
+otherparent=relative(101026,src9)
+child9=relative(101027,src9,'CHILD',parents=(owner10.sim_id,otherparent.sim_id))
+pass_away(owner10)
+assert child9.household is src9 and guardian_care(otherparent,child9)
+src10=house(5024,100)
+owner11=relative(101028,src10,siblings=(grand.sim_id,))
+pet10=relative(101029,src10,'PET')
+grandhome.story_progression_rule_set.disabled={105}
+pass_away(owner11)
+assert pet10.household is src10
+grandhome.story_progression_rule_set.disabled.clear()
+assert errors_before==0 and stats['errors']==2
+stats['errors']=0
+last_error=''
+service.cb()
+assert book.status=='saved'
+manager=adoption_manager()
+z=object()
+clock()
+assert book.status=='loaded' and guardian_care(grand,kid1) and not estate_context
+messages.clear()
+cmds['ts2social.inheritance']()
+cmds['ts2social.guardians']()
+assert any('→' in line for line in messages)
+print('Inheritance, family balances, related guardians, pets, wills, protected homes, rollback and reload OK')
