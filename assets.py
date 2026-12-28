@@ -129,7 +129,8 @@ def settle_assets(tx,native_care):
     business=service.get_business_manager_for_sim(owner.sim_id)
     members=[p for p in src.sim_info_gen() if p is not owner]
     residents=[p for p in heirs if grown(p) and p.household is src]
-    rented=str(src.home_zone_id) in book.family.get('properties',{})
+    rented=(str(src.home_zone_id) in book.family.get('properties',{}) or
+            str(src.home_zone_id) in book.family.get('ep15',{}).get('buildings',{}))
     if not members and not native_care and not rented and not managers and not business:
         secondary_home(tx,heirs)
     if not members and not native_care and not rented and not tx.get('property'):

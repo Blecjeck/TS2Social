@@ -99,7 +99,9 @@ def rental_fill(state,groups,people):
     mgr=services.household_manager()
     for key,record in list(state['buildings'].items()):
         units=record['units']
-        if units not in groups:continue
+        if record.get('detached'):
+            if not detached_ready(record):continue
+        elif units not in groups:continue
         owner=mgr.get(record['owner'])
         if not estate_home(owner) or owner.home_zone_id==services.current_zone_id():continue
         adult=next((p for p in owner.sim_info_gen() if grown(p) and estate_live(p) and not pack_reserved(p)),None)
@@ -118,7 +120,10 @@ def rental_fill(state,groups,people):
             rental_service().refresh_relationships(zid)
             if not m.is_open or rental_service().get_property_owner_household_id(zid)!=owner.id:
                 raise RuntimeError('EP15 lease not confirmed')
-            state['lastLease']='семья #{} | квартира #{} | {} §/день'.format(tenant.id,zid,m.rent)
+            if record.get('detached') and not m.is_unit_occupied():
+                raise RuntimeError('EP15 occupancy not confirmed')
+            state['lastLease']='семья #{} | {} #{} | {} §/день'.format(
+                tenant.id,'дом' if record.get('detached') else 'квартира',zid,m.rent)
             return
 
 def process_rentals(now,people):
@@ -136,7 +141,11 @@ def process_rentals(now,people):
         groups=list(rental_groups())
         if now>=state['buy']:
             state['status']='нет свободного здания с известной ценой и ставками'
+            houses=not state.get('noHouses')
+            first=houses and state.get('preferHouse',True)
+            if first:buy_detached(state,now,people)
             for units,group in groups:
+                if now<state['buy']:break
                 if any(str(zid) in state['buildings'] for zid in units):continue
                 price=rental_offer(units,group)
                 if not price:continue
@@ -146,8 +155,10 @@ def process_rentals(now,people):
                     continue
                 if rental_purchase(buyer.household,units,group,price):
                     state['buildings'][str(units[0])]=dict(units=units,owner=buyer.household_id,price=price)
-                    state.update(buy=now+7*DAY,status='покупка подтверждена')
+                    state.update(preferHouse=True,buy=now+7*DAY,status='покупка подтверждена')
                     break
+            if now>=state['buy'] and houses and not first:
+                buy_detached(state,now,people)
         rental_fill(state,[units for units,group in groups],people)
     except Exception as exc:
         state['failure']=str(exc)[:120] or type(exc).__name__
@@ -161,13 +172,17 @@ def report_rentals(out,mode):
     if mode in ('on','off'):
         state['paused']=mode=='off'
         book.family['stamp']=now
+    if mode in ('housesoff','houseson'):
+        state['noHouses']=mode=='housesoff'
+        book.family['stamp']=now
     active=enabled and changes_enabled and family_enabled and not state.get('paused') and not state.get('failure')
     out('Сдаётся! '+('ON' if active else 'OFF')+' | '+state.get('failure',state.get('status','ожидание проверки')))
+    out('Покупка обычных домов '+('ON' if active and not state.get('noHouses') else 'OFF'))
     if state.get('lastLease'):out('Последнее заселение | '+state['lastLease'])
     for row in list(state['buildings'].values())[-6:]:
         for zid in row['units']:
             m=services.business_service().get_business_manager_for_zone(zid)
             if m and m.owner_household_id==row['owner']:
                 lease='сдано | срок {} дн.'.format(m.signed_lease_length) if m.is_open else 'свободно'
-                out('Семья #{} | здание {} § | #{} | {} §/день | {}'.format(
-                    row['owner'],row['price'],zid,m.rent,lease))
+                out('Семья #{} | {} {} § | #{} | {} §/день | {}'.format(
+                    row['owner'],'дом' if row.get('detached') else 'здание',row['price'],zid,m.rent,lease))

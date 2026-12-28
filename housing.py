@@ -132,6 +132,7 @@ def vacant_home(h):
         for lot in world.lots:
             zid=lot.zone_instance_id
             if str(zid) in book.family.get('properties',{}):continue
+            if str(zid) in book.family.get('ep15',{}).get('buildings',{}):continue
             if not zid or zid==services.current_zone_id() or not lot.lot_template_id:continue
             if any(owner.household_id for owner in lot.lot_owner):continue
             venue=venues.get(lot.venue_key)

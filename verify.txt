@@ -38,7 +38,8 @@ expected_methods={
     'build_buy':{'copy_objectdata_to_household_inventory':2,'get_lot_value':2},
     'plex/plex_service':{'get_plex_zones_in_group':3,'zone_to_master_map_gen':1,'is_shared_plex':2,'get_plex_id':2,'is_zone_a_multi_unit':2,'is_zone_a_plex':2},
     'multi_unit/multi_unit_ownership_service':{'refresh_relationships':2,'get_property_owner_household_id':2},
-    'multi_unit/rental_unit_manager':{'on_zone_load':1,'rent':1,'signed_lease_length':1},
+    'multi_unit/rental_unit_manager':{'on_zone_load':1,'rent':1,'signed_lease_length':1,'set_initial_rent':1,'calculate_max_rent':1,'get_currently_owed_rent':1,'is_unit_occupied':2,'house_description_id':1},
+    'sims/bills':{'_get_property_taxes':1,'_get_rent_cost':1,'pay_housing_bill':1},
     'zone_manager':{'clear_lot_ownership':2},
     'story_progression/story_progression_lot_selection':{'get_household_templates_and_bed_data':2,'get_household_weight':5},
     'situations/base_situation':{'run_situation_ended_events':1},
@@ -101,3 +102,13 @@ assert uses_name('business/business_service','make_owner','get_plex_zones_in_gro
 assert uses_name('multi_unit/rental_unit_manager','_open_business','get_signed_lease_length')
 assert uses_name('multi_unit/rental_unit_manager','on_zone_load','get_rent')
 print('EP15 purchase, tenant move and lease callbacks OK')
+
+assert uses_name('sims/bills','_get_rent_cost','get_currently_owed_rent')
+assert uses_name('sims/bills','pay_housing_bill','pay_rent_as_tenant')
+if uses_name('sims/bills','_is_rr_tenant_household','is_unit_occupied'):
+    assert uses_name('sims/bills','_get_property_taxes','is_unit_occupied')
+else:
+    assert all(uses_name('sims/bills',name,'is_zone_an_apartment') for name in ('_get_rent_cost','_get_property_taxes'))
+assert uses_name('multi_unit/rental_unit_manager','on_zone_load','set_initial_unit_rent_prices')
+assert uses_name('multi_unit/rental_unit_manager','set_initial_rent','calculate_max_rent')
+print('EP15 single-unit rate and billing callbacks OK')

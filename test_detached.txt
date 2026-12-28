@@ -1,0 +1,114 @@
+# Ordinary residential lot, outside any plex. No map mutation or duplicate rent.
+managers22[8102].is_open=True
+managers22[8102].signed_lease_length=7
+selected23=8800
+lots23=[]
+def add_house23(zid):
+    zones21[zid]=N(household_id=0,neighborhood_id=5)
+    plots21[zid]=N(zone_instance_id=zid,lot_template_id=1,venue_key=1,lot_owner=[])
+    lots23.append(plots21[zid])
+add_house23(selected23)
+service.get_neighborhoods_proto_buf_gen=lambda:[N(lots=lots23)]
+service.get_neighborhood_proto_buf_from_zone_id=lambda z:N(lots=lots23)
+plex22=services.get_plex_service()
+plex22.get_plex_zones_in_group=lambda z:set(group22) if z in group22 else set()
+services.get_plex_service=lambda:plex22
+prices23={}
+services.get_rent=lambda desc:prices23.get(desc,4294967295)
+def setprice23(zone,updates):
+    for z,d,r in updates:
+        assert z==zone and d==100+z
+        prices23[d]=r
+services.set_initial_unit_rent_prices=setprice23
+class HouseUnit23(Unit22):
+    def __init__(self,hid,zid):
+        super().__init__(hid)
+        self.house_description_id=zid+100
+    def set_initial_rent(self):self.rent=125
+    def on_zone_load(self):self.rent=services.get_rent(self.house_description_id)
+    def is_unit_occupied(self):return self.is_open
+def register23(hid,kind,zid):
+    assert kind==6 and zid==selected23 and not managers22.get(zid)
+    managers22[zid]=HouseUnit23(hid,zid)
+    return {zid}
+biz22.make_owner=register23
+owner23=relative(87001,house(8700,50000))
+homes21[8700]=owner23.household
+renter23=customer21(8702,5000)
+def enter23(zid):
+    assert zid==selected23 and not zones21[zid].household_id
+    renter23.household.home_zone_id=zid
+    zones21[zid].household_id=renter23.household.id
+    managers22[zid].is_open=True
+    managers22[zid].signed_lease_length=7
+renter23.household.move_into_zone=enter23
+folk23=[owner23,renter23]
+assert detached_offer(selected23)==(20000,8900)
+plots21[selected23].lot_owner=[N(household_id=10)]
+assert not detached_offer(selected23)
+plots21[selected23].lot_owner=[]
+zones21[selected23].household_id=99
+assert not detached_offer(selected23)
+zones21[selected23].household_id=0
+book.family['properties']['8800']={}
+assert not detached_offer(selected23)
+del book.family['properties']['8800']
+services.set_initial_unit_rent_prices=lambda *a:None
+assert not detached_purchase(owner23.household,8800,20000,8900)
+assert 8800 not in managers22 and owner23.household.funds.money==50000
+services.set_initial_unit_rent_prices=setprice23
+debit23=owner23.household.funds.try_remove
+def decline23(n,reason):
+    debit23(n,reason)
+    return False
+owner23.household.funds.try_remove=decline23
+try:detached_purchase(owner23.household,8800,20000,8900)
+except RuntimeError:pass
+else:raise AssertionError('unconfirmed debit')
+owner23.household.funds.try_remove=debit23
+assert 8800 not in managers22 and owner23.household.funds.money==50000 and prices23[8900]==4294967295
+cmds['ts2social.rentals']('housesoff')
+minute+=DAY
+process_rentals(minute,folk23)
+assert 8800 not in managers22
+cmds['ts2social.rentals']('houseson')
+renter23.household.story_progression_rule_set.disabled={105}
+minute+=DAY
+process_rentals(minute,folk23)
+state23=book.family['ep15']
+assert state23['buildings'].get('8800',{}).get('detached'),(state23,last_error)
+assert not managers22[8800].is_open and not vacant_home(renter23.household)
+assert owner23.household.funds.money==30000 and owner23.household.home_zone_id==10
+renter23.household.story_progression_rule_set.disabled.clear()
+minute+=DAY
+process_rentals(minute,folk23)
+assert managers22[8800].is_unit_occupied() and renter23.household.home_zone_id==8800,(state23,last_error)
+assert renter23.household.funds.money==5000 and plots21[8800].venue_key==1
+service.cb()
+manager=adoption_manager()
+z=object()
+clock()
+managers22[8800].on_zone_load()
+minute+=8*DAY
+process_rentals(minute,folk23)
+assert managers22[8800].rent==125 and owner23.household.funds.money==30000
+messages.clear()
+cmds['ts2social.rentals']()
+assert any('дом 20000' in line for line in messages) and not stats['errors'],(messages,last_error)
+print('Detached EP15: residential eligibility, rate and debit rollback, ownership, tenant, reload and billing isolation OK')
+
+class PriorBills:
+    def __init__(self,h):self._household=h
+    def _get_rent_cost(self):return 0
+    def _get_property_taxes(self):return 555
+install_detached_bills(PriorBills)
+install_detached_bills(PriorBills)
+assert not hasattr(Bills22,'_ts2single')
+managers22[8800].get_currently_owed_rent=lambda:875
+check23=PriorBills(renter23.household)
+assert (check23._get_rent_cost(),check23._get_property_taxes())==(875,0)
+managers22[8800].is_open=False
+assert (check23._get_rent_cost(),check23._get_property_taxes())==(0,555)
+managers22[8800].is_open=True
+assert PriorBills(owner23.household)._get_property_taxes()==555
+print('Ordinary home billing: native and older builds, expired lease and unrelated households OK')
