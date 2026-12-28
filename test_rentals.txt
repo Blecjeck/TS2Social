@@ -1,0 +1,95 @@
+# No EP15: do not import pack code, buy, move or charge.
+process_rentals(minute,[])
+assert 'ep15' not in book.family
+sys.modules['business.business_enums'].BusinessType=N(RENTAL_UNIT=6,INVALID=0)
+units22=[8101,8102]
+group22=units22+[8103]
+for zid in group22:zones21[zid]=N(household_id=0)
+service.get_household_id_from_zone_id=lambda zid:zones21[zid].household_id
+service.get_house_description_id=lambda zid:100+zid
+services.get_rent=lambda desc:90
+services.get_plex_service=lambda:N(zone_to_master_map_gen=lambda:((z,(8103,z)) for z in group22),
+    is_zone_a_multi_unit=lambda z:z in group22,get_plex_zones_in_group=lambda z:set(group22),
+    is_shared_plex=lambda i:i==8103,get_plex_id=lambda z:z,is_zone_a_plex=lambda z:z in group22)
+assert list(rental_groups())==[(units22,group22)]
+managers22={}
+class Unit22:
+    business_type=6
+    is_open=False
+    due_rent=overdue_rent=paid_rent_awaiting_transfer=0
+    def __init__(self,hid):self.owner_household_id=hid
+    def on_zone_load(self):self.rent=90
+def make22(hid,kind,z):
+    assert kind==6 and z==8101
+    for zid in units22:managers22[zid]=Unit22(hid)
+    return set(units22)
+def remove22(z,hid,kind):
+    assert managers22.pop(z).owner_household_id==hid
+    if kind:managers22[z]=Unit22(None)
+biz22=N(get_business_manager_for_zone=managers22.get,make_owner=make22,remove_owner=remove22,
+    get_cached_rental_unit_data=lambda z:None,get_business_managers_for_household=lambda hid:
+    {k:m for k,m in managers22.items() if m.owner_household_id==hid})
+services.business_service=lambda:biz22
+services.get_multi_unit_ownership_service=lambda:N(refresh_relationships=lambda zid:None,
+    get_property_owner_household_id=lambda zid:managers22[zid].owner_household_id)
+rich=relative(85001,house(8500,150000))
+homes21[8500]=rich.household
+renter=customer21(8510,5000)
+def move22(zid):
+    assert zid in units22 and not zones21[zid].household_id
+    renter.household.home_zone_id=zid
+    zones21[zid].household_id=renter.household.id
+    managers22[zid].is_open=True
+    managers22[zid].signed_lease_length=7
+renter.household.move_into_zone=move22
+folk22=[rich,renter]
+managers22[8101]=Unit22(None)
+managers22[8102]=Unit22(99)
+assert not rental_offer(units22,group22)
+managers22.pop(8102)
+zones21[8102].household_id=555
+assert not rental_offer(units22,group22)
+zones21[8102].household_id=0
+assert rental_offer(units22,group22)==60000
+def partial22(hid,kind,z):
+    managers22[z]=Unit22(hid)
+    return {z}
+biz22.make_owner=partial22
+try:rental_purchase(rich.household,units22,group22,60000)
+except RuntimeError:pass
+else:raise AssertionError('partial EP15 sale')
+assert rich.household.funds.money==150000 and managers22[8101].owner_household_id is None
+biz22.make_owner=make22
+process_rentals(minute,folk22)
+state22=book.family['ep15']
+minute+=DAY
+cmds['ts2social.rentals']('off')
+process_rentals(minute,folk22)
+assert rich.household.funds.money==150000
+cmds['ts2social.rentals']('on')
+rich.household.is_player_household=True
+process_rentals(minute,folk22)
+assert rich.household.funds.money==150000
+rich.household.is_player_household=False
+minute+=DAY
+renter.household.story_progression_rule_set.disabled={105}
+process_rentals(minute,folk22)
+assert rich.household.funds.money==90000 and not renter.household.home_zone_id,(state22,last_error)
+assert set(managers22)==set(units22) and all(m.owner_household_id==8500 for m in managers22.values())
+minute+=DAY
+renter.household.story_progression_rule_set.disabled.clear()
+process_rentals(minute,folk22)
+assert managers22[8101].is_open and managers22[8101].signed_lease_length==7,(state22,last_error)
+assert renter.household.home_zone_id==8101 and renter.household.funds.money==5000
+service.cb()
+manager=adoption_manager()
+z=object()
+clock()
+minute+=8*DAY
+process_rentals(minute,folk22)
+assert rich.household.funds.money==90000 and renter.household.funds.money==5000
+assert book.family['ep15']['buildings']['8101']['price']==60000
+messages.clear()
+cmds['ts2social.rentals']()
+assert any('сдано' in m for m in messages) and stats['errors']==0,(messages,last_error)
+print('EP15: absent pack, multi-unit price, owner and vacancy guards, partial rollback, lease, reload, no second charge OK')

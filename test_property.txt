@@ -3,7 +3,7 @@ zones21,plots21,homes21={},{},{}
 service.get_zone_proto_buff=zones21.get
 service.get_neighborhood_proto_buff=lambda area:N(lots=list(plots21.values()))
 services.get_plex_service=lambda:N(is_zone_a_plex=lambda zid:False)
-sys.modules['build_buy'].get_lot_value=lambda zid,furnished:20000
+sys.modules['build_buy'].get_lot_value=lambda zid,furnished:(20000,0)
 services.business_service=lambda:N(get_business_managers_for_household=lambda hid:None,
     get_business_manager_for_zone=lambda zid:None,get_business_manager_for_sim=lambda sid:None)
 services.household_manager=lambda:N(get=homes21.get,get_by_home_zone_id=lambda zid:next(

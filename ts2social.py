@@ -52,6 +52,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # ESTATE_CODE
 # ASSET_CODE
 # PROPERTY_CODE
+# RENTAL_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -448,7 +449,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.21 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.22 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -558,6 +559,10 @@ def install():
     @commands.Command('ts2social.inheritance',command_type=commands.CommandType.Live)
     def show_estates(_connection=None):
         report_estates(commands.CheatOutput(_connection),False)
+
+    @commands.Command('ts2social.rentals',command_type=commands.CommandType.Live)
+    def show_rentals(mode:str='',_connection=None):
+        report_rentals(commands.CheatOutput(_connection),mode.lower())
 
     @commands.Command('ts2social.properties',command_type=commands.CommandType.Live)
     def show_properties(_connection=None):

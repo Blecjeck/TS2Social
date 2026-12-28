@@ -11,7 +11,7 @@ import marshal,types
 expected_methods={
     'autonomy/autonomy_modes':{'_create_and_score_mixers':4,'_calculate_interaction_score':8},
     'interactions/base/interaction':{'_trigger_interaction_complete_test_event':1},
-    'services/__init__':{'get_story_progression_service':0,'get_career_service':0,'sim_filter_service':1,'get_will_service':0,'get_plex_service':0,'get_zone_manager':0},
+    'services/__init__':{'get_story_progression_service':0,'get_career_service':0,'sim_filter_service':1,'get_will_service':0,'get_plex_service':0,'get_zone_manager':0,'get_multi_unit_ownership_service':0},
     'story_progression/story_progression_service':{'story_progression_enabled':1},
     'story_progression/story_progression_rule_set':{'enabled':1,'verify':2,'is_rule_enabled':2},
     'story_progression/story_progression_tracker':{'current_arcs':1,'historical_arcs':1,'can_add_arc':2,'add_arc':2,'cache_active_arcs':1},
@@ -33,9 +33,12 @@ expected_methods={
     'sims/sim':{'can_see':2},
     'sims/sim_info_manager':{'on_loading_screen_animation_finished':1},
     'sims/household_manager':{'switch_sim_from_household_to_target_household':6,'get_by_home_zone_id':2},
-    'business/business_service':{'get_business_managers_for_household':2,'get_business_manager_for_sim':2,'transfer_business_to_sim':4,'get_business_manager_for_zone':2},
-    'business/business_manager':{'business_zone_id':1,'business_type':1,'is_open':1},
+    'business/business_service':{'get_business_managers_for_household':2,'get_business_manager_for_sim':2,'transfer_business_to_sim':4,'get_business_manager_for_zone':2,'make_owner':7,'remove_owner':4,'add_unowned_business':3,'get_cached_rental_unit_data':2},
+    'business/business_manager':{'business_zone_id':1,'business_type':1,'is_open':1,'owner_household_id':1},
     'build_buy':{'copy_objectdata_to_household_inventory':2,'get_lot_value':2},
+    'plex/plex_service':{'get_plex_zones_in_group':3,'zone_to_master_map_gen':1,'is_shared_plex':2,'get_plex_id':2,'is_zone_a_multi_unit':2,'is_zone_a_plex':2},
+    'multi_unit/multi_unit_ownership_service':{'refresh_relationships':2,'get_property_owner_household_id':2},
+    'multi_unit/rental_unit_manager':{'on_zone_load':1,'rent':1,'signed_lease_length':1},
     'zone_manager':{'clear_lot_ownership':2},
     'story_progression/story_progression_lot_selection':{'get_household_templates_and_bed_data':2,'get_household_weight':5},
     'situations/base_situation':{'run_situation_ended_events':1},
@@ -91,3 +94,10 @@ print('Estate handoff and will service OK')
 assert uses_name('business/business_tracker','transfer_business_to_sim','SMALL_BUSINESS')
 assert uses_name('build_buy','copy_objectdata_to_household_inventory','get_household_proto_buff')
 print('Property, inventory and business API checks OK')
+
+assert uses_name('multi_unit/tenant_application_service','move_in_household','move_into_zone')
+assert uses_name('sims/household','set_household_lot_ownership','set_open')
+assert uses_name('business/business_service','make_owner','get_plex_zones_in_group')
+assert uses_name('multi_unit/rental_unit_manager','_open_business','get_signed_lease_length')
+assert uses_name('multi_unit/rental_unit_manager','on_zone_load','get_rent')
+print('EP15 purchase, tenant move and lease callbacks OK')

@@ -1,0 +1,173 @@
+# EP15 owns the rental managers, lease terms, bills and payouts.
+# This ledger only schedules purchases and vacancies for buildings we bought.
+def rental_service():
+    return getattr(services,'get_multi_unit_ownership_service',lambda:None)()
+
+def rental_groups():
+    plex=services.get_plex_service()
+    seen=set()
+    for zid,_ in plex.zone_to_master_map_gen():
+        if zid in seen or not plex.is_zone_a_multi_unit(zid):continue
+        group=plex.get_plex_zones_in_group(zid)
+        seen.update(group)
+        if not group or services.current_zone_id() in group:continue
+        if any(str(i) in book.family.get('properties',{}) for i in group):continue
+        units=sorted(i for i in group if not plex.is_shared_plex(plex.get_plex_id(i)))
+        if units:yield units,sorted(group)
+
+def rental_empty(zid):
+    data=services.get_persistence_service()
+    zone=data.get_zone_proto_buff(zid)
+    return bool(zone is not None and not zone.household_id and not data.get_household_id_from_zone_id(zid)
+                and not services.household_manager().get_by_home_zone_id(zid))
+
+def rental_offer(units,group):
+    from business.business_enums import BusinessType
+    bs=services.business_service()
+    data=services.get_persistence_service()
+    for zid in group:
+        if not rental_empty(zid):return
+        m=bs.get_business_manager_for_zone(zid)
+        if m is not None:
+            if zid not in units or m.business_type!=BusinessType.RENTAL_UNIT:return
+            if m.owner_household_id is not None or m.is_open:return
+            if m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer:return
+        if zid in units:
+            try:cached=bs.get_cached_rental_unit_data(zid)
+            except KeyError:cached=None
+            if cached is not None:return
+            desc=data.get_house_description_id(zid)
+            if not desc:return
+            rent=services.get_rent(desc)
+            if not rent or not 0<rent<4294967295:return
+    prices=[furnished_price(i) for i in group]
+    if any(v<0 or (i in units and not v) for i,v in zip(group,prices)):return
+    return sum(prices)
+
+def rental_investor(people,price):
+    candidates=[]
+    for p in people:
+        if not grown(p) or not estate_live(p) or pack_reserved(p):continue
+        h=p.household
+        if not h.home_zone_id or h.funds.money<price+max(10000,price//4):continue
+        if getattr(h,'is_dependent_household',False) or services.get_plex_service().is_zone_a_plex(h.home_zone_id):continue
+        if home_busy(h) or not story_allow(None,p):continue
+        if str(h.id) in book.family.get('adoptPending',{}):continue
+        if any(h.id in j['homes'] for j in book.family.get('housing',{}).values()):continue
+        names=' '.join(label(t) for t in p.get_traits())
+        interest=any(k in names for k in ('materialistic','ambitious','businesssavvy','entrepreneur'))
+        if not interest and h.funds.money<2*price:continue
+        candidates.append((interest,h.funds.money,-p.sim_id,p))
+    if candidates:return max(candidates)[-1]
+
+def rental_purchase(h,units,group,price):
+    from business.business_enums import BusinessType
+    kind=BusinessType.RENTAL_UNIT
+    bs=services.business_service()
+    funds=h.funds
+    before=funds.money
+    if before<price+max(10000,price//4) or price<=0 or rental_offer(units,group)!=price:return False
+    existing={z for z in units if bs.get_business_manager_for_zone(z) is not None}
+    try:
+        if not funds.try_remove(price,reason=funds.funds_transfer_loss_reason) or funds.money!=before-price:
+            raise RuntimeError('EP15 debit not confirmed')
+        owned=bs.make_owner(h.id,kind,units[0])
+        if set(owned)!=set(units):raise RuntimeError('EP15 incomplete ownership')
+        for zid in units:
+            m=bs.get_business_manager_for_zone(zid)
+            if not m or m.business_type!=kind or m.owner_household_id!=h.id or not rental_empty(zid):
+                raise RuntimeError('EP15 unexpected unit owner')
+            m.on_zone_load()
+            if m.is_open or not m.rent or not 0<m.rent<4294967295:
+                raise RuntimeError('EP15 unit not ready')
+        if funds.money!=before-price:raise RuntimeError('EP15 purchase amount changed')
+        return True
+    except Exception:
+        # Unwind only our own newly acquired units. Never remove a third party.
+        for zid in units:
+            m=bs.get_business_manager_for_zone(zid)
+            if m and m.owner_household_id==h.id and m.business_type==kind:
+                bs.remove_owner(zid,h.id,kind if zid in existing else BusinessType.INVALID)
+            if zid in existing and bs.get_business_manager_for_zone(zid) is None:
+                bs.add_unowned_business(kind,zid)
+        if funds.money<before:funds.add(before-funds.money,reason=funds.funds_transfer_gain_reason)
+        raise
+
+def rental_fill(state,groups,people):
+    from business.business_enums import BusinessType
+    bs=services.business_service()
+    mgr=services.household_manager()
+    for key,record in list(state['buildings'].items()):
+        units=record['units']
+        if units not in groups:continue
+        owner=mgr.get(record['owner'])
+        if not estate_home(owner) or owner.home_zone_id==services.current_zone_id():continue
+        adult=next((p for p in owner.sim_info_gen() if grown(p) and estate_live(p) and not pack_reserved(p)),None)
+        if not adult or adult.is_instanced() or not story_allow(None,adult):continue
+        for zid in units:
+            m=bs.get_business_manager_for_zone(zid)
+            if not m or m.business_type!=BusinessType.RENTAL_UNIT or m.owner_household_id!=owner.id:continue
+            if m.is_open or not rental_empty(zid) or not m.rent or not 0<m.rent<4294967295:continue
+            tenant=property_customer(zid,owner,int(m.rent)*7,people)
+            if not tenant or not rental_empty(zid):continue
+            # Same move used by TenantApplicationService for an existing household.
+            # Household.set_household_lot_ownership opens the unit and starts the lease.
+            tenant.move_into_zone(zid)
+            if tenant.home_zone_id!=zid or mgr.get_by_home_zone_id(zid) is not tenant:
+                raise RuntimeError('EP15 move not confirmed')
+            rental_service().refresh_relationships(zid)
+            if not m.is_open or rental_service().get_property_owner_household_id(zid)!=owner.id:
+                raise RuntimeError('EP15 lease not confirmed')
+            state['lastLease']='семья #{} | квартира #{} | {} §/день'.format(tenant.id,zid,m.rent)
+            return
+
+def process_rentals(now,people):
+    if not (enabled and changes_enabled and family_enabled and rental_service() is not None):return
+    if book.session is not services.sim_info_manager() or book.status not in ('new','saved','loaded'):return
+    state=book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))
+    if state.get('paused') or state.get('failure') or now<state['next']:return
+    state['next']=now+DAY
+    book.family['stamp']=now
+    try:
+        stories=services.get_story_progression_service()
+        if stories is None or not stories.story_progression_enabled:
+            state['status']='Соседские истории выключены'
+            return
+        groups=list(rental_groups())
+        if now>=state['buy']:
+            state['status']='нет свободного здания с известной ценой и ставками'
+            for units,group in groups:
+                if any(str(zid) in state['buildings'] for zid in units):continue
+                price=rental_offer(units,group)
+                if not price:continue
+                buyer=rental_investor(people,price)
+                if not buyer:
+                    state['status']='нет подходящего покупателя'
+                    continue
+                if rental_purchase(buyer.household,units,group,price):
+                    state['buildings'][str(units[0])]=dict(units=units,owner=buyer.household_id,price=price)
+                    state.update(buy=now+7*DAY,status='покупка подтверждена')
+                    break
+        rental_fill(state,[units for units,group in groups],people)
+    except Exception as exc:
+        state['failure']=str(exc)[:120] or type(exc).__name__
+        error(exc)
+
+def report_rentals(out,mode):
+    now=clock()
+    if rental_service() is None:return out('Служба «Сдаётся!» недоступна')
+    if book.status not in ('new','saved','loaded'):return out('Журнал недоступен')
+    state=book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))
+    if mode in ('on','off'):
+        state['paused']=mode=='off'
+        book.family['stamp']=now
+    active=enabled and changes_enabled and family_enabled and not state.get('paused') and not state.get('failure')
+    out('Сдаётся! '+('ON' if active else 'OFF')+' | '+state.get('failure',state.get('status','ожидание проверки')))
+    if state.get('lastLease'):out('Последнее заселение | '+state['lastLease'])
+    for row in list(state['buildings'].values())[-6:]:
+        for zid in row['units']:
+            m=services.business_service().get_business_manager_for_zone(zid)
+            if m and m.owner_household_id==row['owner']:
+                lease='сдано | срок {} дн.'.format(m.signed_lease_length) if m.is_open else 'свободно'
+                out('Семья #{} | здание {} § | #{} | {} §/день | {}'.format(
+                    row['owner'],row['price'],zid,m.rent,lease))

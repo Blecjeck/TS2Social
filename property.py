@@ -15,8 +15,13 @@ def property_lot(zid):
         if venue and venue.venue_type==VenueTypes.RESIDENTIAL:
             return zone,{o.household_id for o in lot.lot_owner if o.household_id}
 
-def secondary_home(tx,heirs):
+def furnished_price(zid):
     import build_buy
+    value=build_buy.get_lot_value(zid,True)
+    if isinstance(value,(tuple,list)):value=value[0] if value else None
+    return int(value) if value is not None else -1
+
+def secondary_home(tx,heirs):
     src=tx['src']
     zid=src.home_zone_id
     if not zid or str(zid) in book.family.get('properties',{}):return False
@@ -26,7 +31,7 @@ def secondary_home(tx,heirs):
         if p.household is src or p.household.home_zone_id==zid:continue
         lot=property_lot(zid)
         if not lot or lot[0].household_id!=src.id or lot[1]-{src.id}:return False
-        price=int(build_buy.get_lot_value(zid,True) or 0)
+        price=furnished_price(zid)
         if price<=0:price=int(src.get_home_lot_value() or 0)
         if price<=0:return False
         tx['property']=dict(zone=zid,owner=p.sim_id,previous=src.id,value=price,
