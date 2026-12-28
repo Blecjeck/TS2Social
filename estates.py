@@ -131,6 +131,7 @@ def estate_undo(tx,cash_only=False):
         except Exception as exc:error(exc)
     tx['payments'].clear()
     if cash_only:return
+    guard_effect(asset_undo,tx)
     for p,g in reversed(tx['moves']):
         try:
             if p.household is g.household:estate_switch(p,g.household,src)
@@ -141,6 +142,9 @@ def distribute_cash(tx,adults):
     from sims.funds import transfer_funds
     src=tx['src']
     balance=src.funds.money
+    # Do not divide funds brought in by the successor among the other heirs.
+    arrival=tx.get('arrival')
+    if arrival and arrival[2]:balance-=arrival[3]
     amount=max(0,min(balance//(adults+1),balance-1000*adults))
     if not amount:return
     for tier in tx['kin']:
@@ -161,7 +165,7 @@ def distribute_cash(tx,adults):
         row[2].append(p.sim_id)
     for dst,share,ids in grouped.values():
         if dst is src:
-            tx['notes'].append('в семье осталось по наследству {} §'.format(share) if adults else 'доля без опекуна — передача не подтверждена')
+            tx['notes'].append('в семье осталось по наследству {} §'.format(share) if adults or arrival else 'доля без опекуна — передача не подтверждена')
             continue
         payment=min(share,dst.funds.MAX_FUNDS-dst.funds.money)
         if payment<share:tx['notes'].append('лимит счёта получателя')
@@ -191,6 +195,12 @@ def settle_estate(tx):
             estate_undo(tx)
             tx['notes'].append('сбой переезда — проверьте семьи')
             error(exc)
+    try:settle_assets(tx,native_care)
+    except Exception as exc:
+        guard_effect(asset_undo,tx)
+        tx['notes'].append('сбой передачи имущества')
+        error(exc)
+
     if native_money:tx['notes'].append('деньги по завещанию TS4')
     else:
         try:distribute_cash(tx,adults)
@@ -200,6 +210,7 @@ def settle_estate(tx):
             error(exc)
 
 def record_estate(tx):
+    asset_commit(tx)
     owner,now=tx['owner'],tx['time']
     book.family['stamp']=now
     settled=book.family.setdefault('settled',{})
@@ -210,7 +221,7 @@ def record_estate(tx):
     rows=book.family.setdefault('estates',[])
     moves=[[p.sim_id,g.sim_id] for p,g in tx['moves']+tx['resident']]
     paid=[[ids,amount] for _,amount,_,_,ids in tx['payments']]
-    rows.append([now,owner.sim_id,tx['name'],moves,paid,tx['notes']])
+    rows.append([now,owner.sim_id,tx['name'],moves,paid,tx['notes'],tx.get('assets',[])])
     del rows[:-48]
     for p,g in tx['moves']+tx['resident']:
         book.family.setdefault('guardians',{})[str(p.sim_id)]=g.sim_id
@@ -273,7 +284,10 @@ def report_estates(out,care):
     rows=book.family.get('estates',[])
     out('Наследство и опека '+('ON' if estate_installed and enabled and changes_enabled and family_enabled else 'OFF'))
     if not rows:return out('Записей пока нет')
-    for stamp,sid,name,moves,paid,notes in reversed(rows[-6:]):
+    for stamp,sid,name,moves,paid,notes,*extra in reversed(rows[-6:]):
         lines=[title(p)+' → '+title(g) for p,g in moves] if care else [
             ', '.join(title(i) for i in ids)+' — '+str(amount)+' §' for ids,amount in paid]
+        if care=='assets':
+            lines=[title(i)+' — '+kind+(' #'+str(value) if kind=='жильё и обстановка' else ' ×'+str(value))
+                   for i,kind,value in (extra[0] if extra else [])]
         out('День {} | {} | {}'.format(stamp//DAY+1,name,' | '.join(lines+notes) or 'без передачи'))

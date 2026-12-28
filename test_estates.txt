@@ -1,5 +1,7 @@
 # Settlement must run before the last adult leaves and before TS4 clears family links.
 assert estate_installed
+services.business_service=lambda:N(get_business_managers_for_household=lambda hid:None,get_business_manager_for_sim=lambda sid:None)
+service.get_household_proto_buff=lambda hid:None
 sys.modules['sims.funds'].transfer_funds=pay
 services.household_manager=lambda:N(switch_sim_from_household_to_target_household=swap)
 services.get_will_service=lambda:None
@@ -69,7 +71,7 @@ assert pup.household is src4 and grandhome.funds.money==30500
 grandhome.free_slot_count=8
 will=N(get_simoleon_distributions=lambda:{1:50},get_charity_distribution=lambda:0,
        get_dependent_distributions=lambda:{1:2})
-services.get_will_service=lambda:N(get_household_will=lambda hid:will)
+services.get_will_service=lambda:N(get_household_will=lambda hid:will,get_sim_will=lambda sid:None)
 src5=house(5019,9000)
 owner5=relative(101015,src5,siblings=(grand.sim_id,))
 pet5=relative(101016,src5,'PET')

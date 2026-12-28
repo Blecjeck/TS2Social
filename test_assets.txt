@@ -1,0 +1,93 @@
+# Native-style offline inventories, persistent household IDs and personal businesses.
+sys.modules['business.business_enums']=N(BusinessType=N(SMALL_BUSINESS=5))
+class AssetData:
+    def __init__(self,**values):self.__dict__.update(values)
+    def CopyFrom(self,other):
+        import copy
+        self.__dict__=copy.deepcopy(other.__dict__)
+def item(i,h):return AssetData(object_id=i,owner_id=h.id)
+protos={}
+def bag(h,*ids):
+    protos[h.id]=N(inventory=AssetData(objects=[item(i,h) for i in ids]))
+    return protos[h.id].inventory
+service.get_household_proto_buff=protos.get
+def native_copy(obj,dst):
+    if obj.object_id==999:return False
+    protos[dst.id].inventory.objects.append(obj)
+    return True
+sys.modules['build_buy']=N(is_household_inventory_available=lambda hid:False,copy_objectdata_to_household_inventory=native_copy)
+shops={}
+def handover(a,b,t):
+    assert a.household is b.household and t==5
+    shops[b.sim_id]=shops.pop(a.sim_id)
+    shops[b.sim_id].owner_sim_id=b.sim_id
+lots={}
+services.business_service=lambda:N(get_business_managers_for_household=lots.get,
+    get_business_manager_for_sim=shops.get,transfer_business_to_sim=handover)
+def setup_property(i):
+    a,b=house(i,500),house(i+1,100)
+    b.home_zone_id=0
+    a.home_zone_id=i+200
+    heir=relative(i*100,b)
+    dead=relative(i*100+1,a,offspring=(heir.sim_id,))
+    dead.inventory_data=AssetData(objects=[item(j,a) for j in (41,42,999)])
+    bag(a,17)
+    bag(b)
+    shops[dead.sim_id]=N(is_open=False,business_type=5,owner_sim_id=dead.sim_id)
+    lots[i]={701:N(business_zone_id=701)}
+    return a,b,dead,heir
+services.get_will_service=lambda:N(get_household_will=lambda hid:None,
+    get_sim_will=lambda sid:N(get_heirloom_distributions=lambda:{42:123}))
+a20,b20,d20,h20=setup_property(6100)
+pass_away(d20)
+assert h20.household is a20 and h20.zid==6300 and b20.destroyed,(last_error,book.family['estates'][-1])
+assert a20.funds.money==600 and b20.funds.money==0
+assert shops[h20.sim_id].owner_sim_id==h20.sim_id and d20.sim_id not in shops
+assert [x.object_id for x in protos[a20.id].inventory.objects]==[17,41]
+assert [x.object_id for x in d20.inventory_data.objects]==[42,999]
+assert len(book.family['estates'][-1][-1])==5
+a21,b21,d21,h21=setup_property(6110)
+a21.reject_death=True
+try:pass_away(d21)
+except RuntimeError:pass
+else:raise AssertionError('Death not aborted')
+assert h21.household is b21 and not getattr(b21,'destroyed',False)
+assert (a21.funds.money,b21.funds.money)==(500,100)
+assert shops[d21.sim_id].owner_sim_id==d21.sim_id
+assert len(d21.inventory_data.objects)==3 and len(protos[a21.id].inventory.objects)==1
+a22,b22,d22,h22=setup_property(6120)
+b22.home_zone_id=313
+pass_away(d22)
+assert h22.household is b22 and b22.home_zone_id==313
+assert not protos[a22.id].inventory.objects
+assert [(x.object_id,x.owner_id) for x in protos[b22.id].inventory.objects]==[(41,b22.id),(17,b22.id)]
+a23,b23,d23,h23=setup_property(6130)
+a23.story_progression_rule_set.enabled=False
+pass_away(d23)
+assert h23.household is b23 and not getattr(b23,'destroyed',False)
+a24,b24,d24,h24=setup_property(6140)
+assign(h24,a24)
+shops[d24.sim_id].is_open=True
+pass_away(d24)
+assert h24.household is a24 and h24.sim_id not in shops
+a25,b25,d25,h25=setup_property(6150)
+b25.home_zone_id=201
+roommate=relative(615099,b25)
+pass_away(d25)
+assert h25.household is a25 and roommate.household is b25 and b25.home_zone_id==201
+assert (a25.funds.money,b25.funds.money)==(500,100)
+a26,b26,d26,h26=setup_property(6160)
+other_home=house(6162,200)
+other_child=relative(616099,other_home)
+d26.genealogy.get_children_sim_ids_gen=lambda:(h26.sim_id,other_child.sim_id)
+pass_away(d26)
+assert a26.funds.money==350 and other_home.funds.money==450 and b26.funds.money==0
+book.family['estates'].append([minute,0,'old',[],[],[]])
+service.cb()
+manager=adoption_manager()
+z=object()
+clock()
+messages.clear()
+cmds['ts2social.assets']()
+assert any('малый бизнес' in line for line in messages) and stats['errors']==0,(messages,last_error)
+print('Property succession, household and personal business, inventory, wills, rules, abort and reload OK')
