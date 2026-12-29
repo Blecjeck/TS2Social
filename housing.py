@@ -79,10 +79,16 @@ def observe_marriages(people,now):
 def grown(p):
     return p.is_human and age_name(p) in ADULTS and not getattr(p,'is_ghost',False) and not getattr(p,'is_dead',False)
 
-def home_busy(h):
+def home_busy(h,allow_retained=False):
     if h.hidden or h.id==services.active_household_id() or getattr(h,'is_player_household',False):return True
     if h.home_zone_id and h.home_zone_id==services.current_zone_id():return True
-    if any(services.business_service().get_business_managers_for_household(h.id) or ()):return True
+    managers=services.business_service().get_business_managers_for_household(h.id) or {}
+    if managers:
+        if not allow_retained:return True
+        for manager in managers.values():
+            zone=getattr(manager,'business_zone_id',0)
+            row=book.family.get('ep15',{}).get('buildings',{}).get(str(zone),{})
+            if not row.get('retained') or row.get('owner')!=h.id or zone==services.current_zone_id():return True
     for p in h.sim_info_gen():
         ref=getattr(p,'_sim_ref',None)
         if p.is_instanced() or (ref is not None and (not callable(ref) or ref() is not None)):return True

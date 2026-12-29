@@ -40,7 +40,7 @@ def mortgage_title(h,zid):
 
 def mortgage_repossess(h,row,adult,now):
     zid=row['zone']
-    if not story_allow('out',adult) or not search_ready(h) or not mortgage_title(h,zid):return False
+    if not story_allow('out',adult) or not search_ready(h,True) or not mortgage_title(h,zid):return False
     if str(h.id) in book.family.get('landlords',{}).get('guests',{}):return False
     mgr=services.household_manager()
     try:
@@ -64,7 +64,7 @@ def mortgage_step(state,key,row,now):
     if h.home_zone_id!=zid:return 'адрес изменился, взыскание прекращено'
     if row['paid']>=row['total']:return 'ипотека погашена'
     adult=next((p for p in h.sim_info_gen() if grown(p) and estate_live(p)),None)
-    if not adult or not story_allow(None,adult) or not mortgage_title(h,zid) or not search_ready(h):
+    if not adult or not story_allow(None,adult) or not mortgage_title(h,zid) or not search_ready(h,True):
         row['status']='пауза, семья занята или защищена'
         return
     week=7*DAY
@@ -110,7 +110,7 @@ def process_mortgages(now):
                 balance=row['total']-row['paid']
                 if (balance>0 and now<row['start']+16*7*DAY
                         and household.funds.money>=balance+max(5000,2*row['weekly'])
-                        and mortgage_title(household,row['zone']) and search_ready(household)
+                        and mortgage_title(household,row['zone']) and search_ready(household,True)
                         and key not in book.family.get('landlords',{}).get('guests',{})):
                     adult=next((p for p in household.sim_info_gen() if grown(p) and estate_live(p)),None)
                     if adult and story_allow(None,adult):

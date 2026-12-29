@@ -36,12 +36,12 @@ def detached_candidates(state):
             offer=detached_offer(zid)
             if offer:yield offer[0],zid,offer[1]
 
-def detached_purchase(h,zid,price,desc):
+def detached_purchase(h,zid,price,desc,retained=False):
     from business.business_enums import BusinessType
     bs=services.business_service()
     funds=h.funds
     before=funds.money
-    if price<=0 or before-price<max(10000,price//4):return False
+    if price<=0 or (not retained and before-price<max(10000,price//4)):return False
     if not estate_home(h) or home_busy(h) or detached_offer(zid)!=(price,desc):return False
     kind=BusinessType.RENTAL_UNIT
     old=services.get_rent(desc)
@@ -62,9 +62,10 @@ def detached_purchase(h,zid,price,desc):
             if services.get_rent(desc)!=rate:return False
         unit.on_zone_load()
         if unit.is_open or unit.rent!=rate or not rental_empty(zid):return False
-        if funds.money!=before or not funds.try_remove(price,reason=funds.funds_transfer_loss_reason):
+        charge=0 if retained else price
+        if funds.money!=before or (charge and not funds.try_remove(charge,reason=funds.funds_transfer_loss_reason)):
             raise RuntimeError('EP15 house debit rejected')
-        if funds.money!=before-price:raise RuntimeError('EP15 house balance mismatch')
+        if funds.money!=before-charge:raise RuntimeError('EP15 house balance mismatch')
         committed=True
         return True
     finally:

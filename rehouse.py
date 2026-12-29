@@ -34,8 +34,8 @@ def install_rehousing():
         return result
     Service.evict_tenant=observe
 
-def search_ready(h):
-    return (estate_home(h) and not getattr(h,'is_dependent_household',False) and not home_busy(h)
+def search_ready(h,allow_retained=False):
+    return (estate_home(h) and not getattr(h,'is_dependent_household',False) and not home_busy(h,allow_retained)
             and str(h.id) not in book.family.get('adoptPending',{})
             and not any(h.id in j['homes'] for j in book.family.get('housing',{}).values()))
 
@@ -78,7 +78,7 @@ def find_address(h,row,flats,now):
     members=list(h.sim_info_gen())
     adult=next((p for p in members if grown(p) and estate_live(p)),None)
     row['reason']='семья занята или въезд запрещён'
-    if not adult or not search_ready(h) or not story_allow('in',adult):return
+    if not adult or not search_ready(h,True) or not story_allow('in',adult):return
     limit=max(0,(h.funds.money-1000)//14)
     row['reason']='лимит {} §/день, нет подходящей квартиры или родных'.format(limit)
     if limit and h.available_to_populate_zone():
@@ -91,6 +91,7 @@ def find_address(h,row,flats,now):
             if h.home_zone_id or services.business_service().get_business_manager_for_zone(zid) is not m:return
             start_ep15_lease(h,zid,owner,m,True)
             return 'сняла квартиру #{} за {} §/день'.format(zid,rent)
+    if home_busy(h):return
     if not empty_inventory(h):
         row['reason']+=' | объединение отложено из-за багажа семьи'
         return

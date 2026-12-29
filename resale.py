@@ -22,10 +22,16 @@ def resale_family(h,now,state,offers,buyers,profiles=None):
         if now-loan['last']>DAY:return
         due=min(loan['total'],((now-loan['start'])//(7*DAY))*loan['weekly'])-loan['paid']
     behind=due>max(0,h.funds.money-1000)
-    if not (crowded or large or behind or (profiles is not None and beds[0]>size)):return
+    buyer_only=beds[0]==size and not behind
+    if not (crowded or large or behind or (profiles is not None and
+            (beds[0]>size or (not state.get('noDirect') and not book.family.get('ep15',{}).get('noHouses'))))):return
     if not behind and now<state.get('cooldown',{}).get(key,0):return
     value=furnished_price(old)
     if not 0<value<=h.funds.MAX_FUNDS:return
+    if buyer_only:
+        profiles.append(dict(zone=old,h=h,size=size,beds=beds[0],cash=h.funds.money,debt=debt,
+                             value=value,behind=False,overdue=due>0,buyerOnly=True))
+        return
     listings=state.setdefault('listings',{})
     listing=listings.get(key)
     if not listing or listing['zone']!=old:
@@ -77,6 +83,7 @@ def process_resale(now,people):
     if not rehousing_enabled() or book.family.get('homebuy',{}).get('paused'):return
     state=book.family.setdefault('resale',{})
     if state.get('paused') or state.get('failure') or rental_service() is None:return
+    if state.get('retryAfter',0)>now:return
     daily=now>=state.get('next',0)
     listings=state.setdefault('listings',{})
     if not daily and not listings:return
@@ -97,13 +104,16 @@ def process_resale(now,people):
         for h in homes.values():
             try:resale_family(h,now,state,offers,buyers,profiles)
             except Exception as exc:error(exc)
-        try:owner_market(profiles,offers,buyers,state,now)
+        sellers=[p for p in profiles if not p.get('buyerOnly')]
+        try:
+            if not (daily and direct_market(profiles,offers,state,now)):
+                owner_market(sellers,offers,buyers,state,now)
         except Exception as exc:
             landlord_log(state,now,0,'сделка собственников отменена | '+type(exc).__name__)
             error(exc)
             return
-        if state.get('failure'):return
-        homes={p['h'].id:p['h'] for p in profiles if p['zone']==p['h'].home_zone_id}
+        if state.get('failure') or state.get('retryAfter',0)>now:return
+        homes={p['h'].id:p['h'] for p in sellers if p['zone']==p['h'].home_zone_id}
     for hid,h in sorted(homes.items(),key=lambda pair:str(pair[0]) not in loans):
         try:
             resale_family(h,now,state,offers,buyers)
@@ -120,6 +130,9 @@ def report_resale(out,mode):
     now=clock()
     if book.status not in ('new','loaded','saved'):return out('Журнал недоступен')
     state=book.family.setdefault('resale',{})
+    if mode in ('directon','directoff'):
+        state['noDirect']=mode=='directoff'
+        book.family['stamp']=now
     if mode in ('ownerson','ownersoff'):
         state['noOwners']=mode=='ownersoff'
         book.family['stamp']=now
@@ -130,6 +143,9 @@ def report_resale(out,mode):
     out('Продажа {} | досрочная выплата из накоплений {}'.format(
         'OFF' if state.get('paused') or state.get('failure') else 'ON','OFF' if state.get('noEarly') else 'ON'))
     if state.get('failure'):out(state['failure'])
+    direct=not (state.get('noOwners') or state.get('paused') or state.get('failure') or
+                state.get('noDirect') or book.family.get('ep15',{}).get('noHouses'))
+    out('Покупка с сохранением дома '+('ON' if direct else 'OFF'))
     out('Сделки собственников '+('OFF' if state.get('noOwners') or state.get('paused') or state.get('failure') else 'ON'))
     listings=state.get('listings',{})
     out('Домов на продаже | {}'.format(len(listings)))
