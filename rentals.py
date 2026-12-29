@@ -100,7 +100,9 @@ def rental_plan(units,owner,people):
     bs=services.business_service()
     choices={}
     options={}
+    now=int(services.time_service().sim_now.absolute_minutes())
     for zid in units:
+        if book.family.get('landlords',{}).get('units',{}).get(str(zid),{}).get('hold',0)>now:continue
         m=bs.get_business_manager_for_zone(zid)
         if not m or m.business_type!=BusinessType.RENTAL_UNIT or m.owner_household_id!=owner.id:continue
         if m.is_open or not rental_empty(zid) or not m.rent or not 0<m.rent<4294967295:continue
