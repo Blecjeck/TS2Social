@@ -62,7 +62,7 @@ def market_balance(h,target):
         raise RuntimeError('debit rejected')
     if f.money!=target:raise RuntimeError('balance mismatch')
 
-def market_close(seller,listing,bid,offer,debt,state,now):
+def market_close(seller,listing,bid,offer,debt,state,now,link=None):
     rank,buyer,m,owner,budget,loan,first,counter=bid
     price=rank[0]
     charge=loan['down'] if loan else price
@@ -72,6 +72,12 @@ def market_close(seller,listing,bid,offer,debt,state,now):
     cash=buyer.funds.money
     balance=seller.funds.money
     net=balance+price-debt-cost
+    if link:
+        middle,agreed,plan=link
+        target=middle['zone']
+        net=balance+agreed-debt-cost
+        if not owner_current(middle):return False
+    else:target=old
     svc=rental_service()
     mgr=services.household_manager()
     if not 3000<=net<=seller.funds.MAX_FUNDS or cash-charge<budget['reserve']:return False
@@ -86,14 +92,19 @@ def market_close(seller,listing,bid,offer,debt,state,now):
         market_balance(seller,net)
         seller.move_into_zone(zid)
         if not mortgage_title(seller,zid) or not rental_empty(old):raise RuntimeError('seller move')
+        if link:
+            market_balance(middle['h'],plan[0])
+            middle['h'].move_into_zone(old)
+            if not mortgage_title(middle['h'],old) or middle['h'].funds.money!=plan[0]:
+                raise RuntimeError('owner purchase')
         svc.evict_tenant(buyer.id,lease_break=True)
         if buyer.home_zone_id or m.is_open or mgr.get_by_home_zone_id(rental):raise RuntimeError('lease')
-        if not rental_empty(old):raise RuntimeError('title changed')
-        buyer.move_into_zone(old)
-        if not mortgage_title(buyer,old) or seller.funds.money!=net or buyer.funds.money!=cash-charge:
+        if not rental_empty(target):raise RuntimeError('title changed')
+        buyer.move_into_zone(target)
+        if not mortgage_title(buyer,target) or seller.funds.money!=net or buyer.funds.money!=cash-charge:
             raise RuntimeError('closing')
     except Exception as exc:
-        if buyer.home_zone_id!=old:
+        if buyer.home_zone_id!=target:
             def restore_seller():
                 if seller.home_zone_id!=old:
                     if not rental_empty(old):raise RuntimeError('seller title unavailable')
@@ -109,7 +120,9 @@ def market_close(seller,listing,bid,offer,debt,state,now):
                     start_ep15_lease(buyer,rental,owner,m,True)
                 if buyer.home_zone_id!=rental or not m.is_open:raise RuntimeError('tenant title')
                 for p in buyer.sim_info_gen():p.inject_into_inactive_zone(rental)
-            for undo in (restore_buyer,restore_seller,lambda:market_balance(buyer,cash),lambda:market_balance(seller,balance)):
+            def restore_middle():
+                if link:owner_restore(middle)
+            for undo in (restore_buyer,restore_middle,restore_seller,lambda:market_balance(buyer,cash),lambda:market_balance(seller,balance)):
                 try:undo()
                 except Exception as failure:
                     state['failure']='не удалось полностью отменить сделку #{}'.format(old)
@@ -123,6 +136,7 @@ def market_close(seller,listing,bid,offer,debt,state,now):
     state.setdefault('cooldown',{})[str(buyer.id)]=now+28*DAY
     previous=book.family.get('landlords',{}).get('units',{}).get(str(rental))
     if previous is not None:previous['hold']=now+DAY
-    landlord_log(state,now,old,'#{} → #{} | запрос {} §, ставка {} §, ответ {} §, итог {} § | {}'.format(
-        seller.id,buyer.id,listing['ask'],first,counter,price,'ипотека {} §/нед.'.format(loan['weekly']) if loan else 'без кредита'))
+    source=middle if link else listing
+    landlord_log(state,now,target,'#{} → #{} | запрос {} §, ставка {} §, ответ {} §, итог {} § | {}'.format(
+        middle['h'].id if link else seller.id,buyer.id,source['ask'],first,counter,price,'ипотека {} §/нед.'.format(loan['weekly']) if loan else 'без кредита'))
     return True

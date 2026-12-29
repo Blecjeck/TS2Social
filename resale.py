@@ -1,4 +1,4 @@
-def resale_family(h,now,state,offers,buyers):
+def resale_family(h,now,state,offers,buyers,profiles=None):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     old=h.home_zone_id
     key=str(h.id)
@@ -22,7 +22,7 @@ def resale_family(h,now,state,offers,buyers):
         if now-loan['last']>DAY:return
         due=min(loan['total'],((now-loan['start'])//(7*DAY))*loan['weekly'])-loan['paid']
     behind=due>max(0,h.funds.money-1000)
-    if not (crowded or large or behind):return
+    if not (crowded or large or behind or (profiles is not None and beds[0]>size)):return
     if not behind and now<state.get('cooldown',{}).get(key,0):return
     value=furnished_price(old)
     if not 0<value<=h.funds.MAX_FUNDS:return
@@ -33,6 +33,8 @@ def resale_family(h,now,state,offers,buyers):
     days=max(0,(now-listing['since'])//DAY)
     ask=value*max(90,(98 if behind else 105)-days*2)//100
     listing.update(value=value,ask=ask,seen=now,bids=0,status='поиск замены')
+    if profiles is not None:
+        profiles.append(dict(listing,h=h,size=size,beds=beds[0],cash=h.funds.money,debt=debt,behind=behind,overdue=due>0))
     budget=h.funds.money+ask-debt-3000
     if budget<=0:return
     if not offers:
@@ -42,6 +44,7 @@ def resale_family(h,now,state,offers,buyers):
             data=Lots.get_household_templates_and_bed_data(zid)
             if data and data[0]:options.append((price,zid,desc,data[0]))
         offers.append(sorted(options))
+    if profiles is not None:return
     for price,zid,desc,count in offers[0]:
         if price>budget:break
         if count<size or not rental_empty(zid):continue
@@ -67,7 +70,8 @@ def resale_family(h,now,state,offers,buyers):
         landlord_log(state,now,zid,'семья #{} | новое жильё {} § | погашено {} § | {}'.format(
             key,price,debt,reason))
         return True
-    listings.pop(key,None)
+    if state.get('noOwners'):listings.pop(key,None)
+    else:listing['status']='поиск обмена'
 
 def process_resale(now,people):
     if not rehousing_enabled() or book.family.get('homebuy',{}).get('paused'):return
@@ -88,6 +92,18 @@ def process_resale(now,people):
     homes={p.household_id:p.household for p in people if p and p.household and grown(p) and p.is_npc}
     if not daily:homes={k:v for k,v in homes.items() if str(k) in listings}
     offers=[]
+    if not state.get('noOwners'):
+        profiles=[]
+        for h in homes.values():
+            try:resale_family(h,now,state,offers,buyers,profiles)
+            except Exception as exc:error(exc)
+        try:owner_market(profiles,offers,buyers,state,now)
+        except Exception as exc:
+            landlord_log(state,now,0,'сделка собственников отменена | '+type(exc).__name__)
+            error(exc)
+            return
+        if state.get('failure'):return
+        homes={p['h'].id:p['h'] for p in profiles if p['zone']==p['h'].home_zone_id}
     for hid,h in sorted(homes.items(),key=lambda pair:str(pair[0]) not in loans):
         try:
             resale_family(h,now,state,offers,buyers)
@@ -104,6 +120,9 @@ def report_resale(out,mode):
     now=clock()
     if book.status not in ('new','loaded','saved'):return out('Журнал недоступен')
     state=book.family.setdefault('resale',{})
+    if mode in ('ownerson','ownersoff'):
+        state['noOwners']=mode=='ownersoff'
+        book.family['stamp']=now
     if mode in ('on','off','earlyon','earlyoff'):
         if mode in ('on','off'):state['paused']=mode=='off'
         else:state['noEarly']=mode=='earlyoff'
@@ -111,6 +130,7 @@ def report_resale(out,mode):
     out('Продажа {} | досрочная выплата из накоплений {}'.format(
         'OFF' if state.get('paused') or state.get('failure') else 'ON','OFF' if state.get('noEarly') else 'ON'))
     if state.get('failure'):out(state['failure'])
+    out('Сделки собственников '+('OFF' if state.get('noOwners') or state.get('paused') or state.get('failure') else 'ON'))
     listings=state.get('listings',{})
     out('Домов на продаже | {}'.format(len(listings)))
     for key,item in list(listings.items())[:5]:
