@@ -1,45 +1,4 @@
-# Settle a primary-home sale and replacement as a single net transaction.
-def resale_settle(h,old,value,offer,debt):
-    price,zid,desc=offer
-    funds=h.funds
-    before=funds.money
-    delta=value-debt-price
-    if not 3000<=before+delta<=funds.MAX_FUNDS:return False
-    if not mortgage_title(h,old) or furnished_price(old)!=value:return False
-    if unit_reserved(zid) or detached_offer(zid)!=(price,desc):return False
-    try:
-        if delta<0:
-            if not funds.try_remove(-delta,reason=funds.funds_transfer_loss_reason):
-                raise RuntimeError('replacement debit rejected')
-        elif delta>0:
-            funds.add(delta,reason=funds.funds_transfer_gain_reason)
-        if funds.money!=before+delta:raise RuntimeError('sale balance mismatch')
-        if h.home_zone_id!=old or not rental_empty(zid):raise RuntimeError('listing changed')
-        # Household.move_into_zone clears the previous title itself.
-        h.move_into_zone(zid)
-        if h.home_zone_id!=zid:raise RuntimeError('move rejected')
-    except Exception as exc:
-        if h.home_zone_id!=zid:
-            if funds.money<before:funds.add(before-funds.money,reason=funds.funds_transfer_gain_reason)
-            elif funds.money>before:funds.try_remove(funds.money-before,reason=funds.funds_transfer_loss_reason)
-            if h.home_zone_id in (0,old):
-                if not h.home_zone_id and rental_empty(old):h.move_into_zone(old)
-                if h.home_zone_id==old:
-                    if rental_empty(old):h.set_household_lot_ownership(zone_id=old)
-                    for p in h.sim_info_gen():guard_effect(p.inject_into_inactive_zone,old)
-            raise
-        # The address was committed before a notification failed.
-        error(exc)
-        return 'ошибка уведомления после смены адреса'
-    try:
-        if not mortgage_title(h,zid) or not rental_empty(old) or funds.money!=before+delta:
-            return 'игра не подтвердила смену владельца или баланс'
-    except Exception as exc:
-        error(exc)
-        return 'ошибка проверки адреса'
-    return True
-
-def resale_family(h,now,state,offers):
+def resale_family(h,now,state,offers,buyers):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     old=h.home_zone_id
     key=str(h.id)
@@ -67,7 +26,14 @@ def resale_family(h,now,state,offers):
     if not behind and now<state.get('cooldown',{}).get(key,0):return
     value=furnished_price(old)
     if not 0<value<=h.funds.MAX_FUNDS:return
-    budget=h.funds.money+value-debt-3000
+    listings=state.setdefault('listings',{})
+    listing=listings.get(key)
+    if not listing or listing['zone']!=old:
+        listing=listings[key]=dict(zone=old,since=now)
+    days=max(0,(now-listing['since'])//DAY)
+    ask=value*max(90,(98 if behind else 105)-days*2)//100
+    listing.update(value=value,ask=ask,seen=now,bids=0,status='поиск замены')
+    budget=h.funds.money+ask-debt-3000
     if budget<=0:return
     if not offers:
         market=book.family.get('ep15',{})
@@ -86,39 +52,53 @@ def resale_family(h,now,state,offers):
         else:
             if count>=beds[0] or price*10>value*9:continue
             reason='меньший дом и экономия'
-        result=resale_settle(h,old,value,(price,zid,desc),debt)
-        if not result:continue
-        if h.home_zone_id==zid and loan:
+        minimum=max(1,price+debt+3000-h.funds.money,value*(80 if behind else 88)//100)
+        if behind:minimum=max(minimum,price+1)
+        elif not crowded:minimum=max(minimum,(price*10+8)//9)
+        if minimum>ask:continue
+        bid=market_negotiate(h,listing,buyers,beds[0],minimum,now)
+        if not bid:return
+        if not market_close(h,listing,bid,(price,zid,desc),debt,state,now):return
+        listings.pop(key,None)
+        if loan:
             del loans['loans'][key]
             landlord_log(loans,now,old,'семья #{} | при продаже погашено {} §'.format(key,debt))
         state.setdefault('cooldown',{})[key]=now+28*DAY
-        if result is not True:state['failure']=str(result)
-        landlord_log(state,now,zid,'семья #{} | дом #{} за {} § → {} § | долг {} § | {}'.format(
-            key,old,value,price,debt,reason if result is True else result))
+        landlord_log(state,now,zid,'семья #{} | новое жильё {} § | погашено {} § | {}'.format(
+            key,price,debt,reason))
         return True
+    listings.pop(key,None)
 
 def process_resale(now,people):
     if not rehousing_enabled() or book.family.get('homebuy',{}).get('paused'):return
     state=book.family.setdefault('resale',{})
-    if state.get('paused') or state.get('failure') or now<state.get('next',0):return
+    if state.get('paused') or state.get('failure') or rental_service() is None:return
+    daily=now>=state.get('next',0)
+    listings=state.setdefault('listings',{})
+    if not daily and not listings:return
     stories=services.get_story_progression_service()
     if not stories or not stories.story_progression_enabled:return
-    state['next']=now+DAY
+    buyers=list(market_buyers(now))
+    if not daily and not buyers:return
+    if daily:state['next']=now+DAY
     book.family['stamp']=now
     for key,until in list(state.get('cooldown',{}).items()):
         if now>=until:del state['cooldown'][key]
     loans=book.family.get('mortgage',{}).get('loans',{})
     homes={p.household_id:p.household for p in people if p and p.household and grown(p) and p.is_npc}
+    if not daily:homes={k:v for k,v in homes.items() if str(k) in listings}
     offers=[]
-    moved=False
     for hid,h in sorted(homes.items(),key=lambda pair:str(pair[0]) not in loans):
-        if moved and str(hid) not in loans:break
         try:
-            if resale_family(h,now,state,offers):moved=True
+            resale_family(h,now,state,offers,buyers)
             if state.get('failure'):break
         except Exception as exc:
             landlord_log(state,now,h.home_zone_id,'семья #{} | ошибка {}'.format(hid,type(exc).__name__))
             error(exc)
+            if state.get('failure'):break
+    if daily:
+        for key,item in list(listings.items()):
+            if item['seen']!=now:del listings[key]
 
 def report_resale(out,mode):
     now=clock()
@@ -131,5 +111,9 @@ def report_resale(out,mode):
     out('Продажа {} | досрочная выплата из накоплений {}'.format(
         'OFF' if state.get('paused') or state.get('failure') else 'ON','OFF' if state.get('noEarly') else 'ON'))
     if state.get('failure'):out(state['failure'])
+    listings=state.get('listings',{})
+    out('Домов на продаже | {}'.format(len(listings)))
+    for key,item in list(listings.items())[:5]:
+        out('Дом #{} | {} § | ставок {} | {}'.format(item['zone'],item['ask'],item['bids'],item['status']))
     for day,zid,msg in reversed(state.get('actions',[])[-8:]):
         out('День {} | дом #{} | {}'.format(day,zid,msg))
