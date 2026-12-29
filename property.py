@@ -91,10 +91,10 @@ def property_payment(buyer,owner,amount,zid=0):
                 for p in buyer.sim_info_gen():p.inject_into_inactive_zone(0)
         raise
 
-def property_customer(zid,owner,amount,people):
+def property_candidates(zid,owner,amount,people):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     beds=Lots.get_household_templates_and_bed_data(zid)
-    if not beds:return
+    if not beds:return []
     seen=set()
     choices=[]
     for p in people:
@@ -108,7 +108,11 @@ def property_customer(zid,owner,amount,people):
         if any(h.id in job['homes'] for job in book.family.get('housing',{}).values()):continue
         score=Lots.get_household_weight(h,*beds)
         if score and score>0:choices.append((score,h.funds.money,-h.id,h))
-    if choices:return max(choices)[-1]
+    return sorted(choices,reverse=True,key=lambda option:option[:3])
+
+def property_customer(zid,owner,amount,people):
+    choices=property_candidates(zid,owner,amount,people)
+    if choices:return choices[0][-1]
 
 def property_step(row,now,people):
     zid=row['zone']

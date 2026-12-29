@@ -157,4 +157,6 @@ def report_units(out):
                 out('#{} | право владения не подтверждено'.format(zid))
                 continue
             tenant='семья #'+str(h.id) if h else 'нет жильцов'
+            count=row.get('applicants',{}).get(str(zid))
+            if not h and count is not None:tenant+=' | на последней проверке подходило семей — '+str(count)
             out('#{} | {} | {} §/день | {}'.format(zid,tenant,m.rent,'договор активен' if m.is_open else 'без договора'))

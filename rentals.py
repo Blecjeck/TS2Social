@@ -93,11 +93,46 @@ def rental_purchase(h,units,group,price):
         if funds.money<before:funds.add(before-funds.money,reason=funds.funds_transfer_gain_reason)
         raise
 
+def rental_plan(units,owner,people):
+    # Find a maximum matching before moving anyone. Reassign a provisional
+    # choice when this frees the only suitable home for another family.
+    from business.business_enums import BusinessType
+    bs=services.business_service()
+    choices={}
+    options={}
+    for zid in units:
+        m=bs.get_business_manager_for_zone(zid)
+        if not m or m.business_type!=BusinessType.RENTAL_UNIT or m.owner_household_id!=owner.id:continue
+        if m.is_open or not rental_empty(zid) or not m.rent or not 0<m.rent<4294967295:continue
+        choices[zid]=property_candidates(zid,owner,int(m.rent)*7,people)
+        for _,_,_,h in choices[zid]:options[h.id]=options.get(h.id,0)+1
+    for choices_here in choices.values():
+        choices_here.sort(key=lambda c:options[c[-1].id])
+    assigned={}
+    plan={}
+    def place(zid,tried):
+        for _,_,_,h in choices[zid]:
+            if h.id in tried:continue
+            tried.add(h.id)
+            if h.id not in assigned or place(assigned[h.id],tried):
+                assigned[h.id]=zid
+                plan[zid]=h
+                return True
+        return False
+    for zid in sorted(choices,key=lambda z:(len(choices[z]),z)):
+        place(zid,set())
+    return plan,{str(z):len(c) for z,c in choices.items()}
+
 def rental_fill(state,groups,people):
     from business.business_enums import BusinessType
     bs=services.business_service()
     mgr=services.household_manager()
-    for key,record in list(state['buildings'].items()):
+    buildings=list(state['buildings'].items())
+    keys=[key for key,_ in buildings]
+    if state.get('lastFilled') in keys:
+        start=keys.index(state['lastFilled'])+1
+        buildings=buildings[start:]+buildings[:start]
+    for key,record in buildings:
         if record.get('layoutBlocked'):continue
         units=record['units']
         if record.get('detached'):
@@ -107,13 +142,15 @@ def rental_fill(state,groups,people):
         if not estate_home(owner) or owner.home_zone_id==services.current_zone_id():continue
         adult=next((p for p in owner.sim_info_gen() if grown(p) and estate_live(p) and not pack_reserved(p)),None)
         if not adult or adult.is_instanced() or not story_allow(None,adult):continue
+        plan,record['applicants']=rental_plan(units,owner,people)
         settled=set()
-        for zid in units:
+        for zid,tenant in plan.items():
             m=bs.get_business_manager_for_zone(zid)
             if not m or m.business_type!=BusinessType.RENTAL_UNIT or m.owner_household_id!=owner.id:continue
             if m.is_open or not rental_empty(zid) or not m.rent or not 0<m.rent<4294967295:continue
-            tenant=property_customer(zid,owner,int(m.rent)*7,people)
-            if not tenant or tenant.id in settled or tenant.home_zone_id or not rental_empty(zid):continue
+            if tenant.id in settled or tenant.home_zone_id or not unit_owner_ready(owner):continue
+            if property_customer(zid,owner,int(m.rent)*7,tuple(tenant.sim_info_gen())) is not tenant:continue
+            if not rental_empty(zid):continue
             # Same move used by TenantApplicationService for an existing household.
             # Household.set_household_lot_ownership opens the unit and starts the lease.
             tenant.move_into_zone(zid)
@@ -127,7 +164,9 @@ def rental_fill(state,groups,people):
             state['lastLease']='семья #{} | {} #{} | {} §/день'.format(
                 tenant.id,'дом' if record.get('detached') else 'квартира',zid,m.rent)
             settled.add(tenant.id)
-        if settled:return
+        if settled:
+            state['lastFilled']=key
+            return
 
 def process_rentals(now,people):
     if not (enabled and changes_enabled and family_enabled and rental_service() is not None):return
