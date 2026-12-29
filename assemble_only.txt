@@ -24,6 +24,7 @@ src=src.replace('# LANDLORD_CODE',open('landlords.py',encoding='utf-8').read())
 src=src.replace('# REHOUSE_CODE',open('rehouse.py',encoding='utf-8').read())
 src=src.replace('# HOMEBUY_CODE',open('homebuy.py',encoding='utf-8').read())
 src=src.replace('# MORTGAGE_CODE',open('mortgage.py',encoding='utf-8').read())
+src=src.replace('# RESALE_CODE',open('resale.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 import zipfile
 with zipfile.ZipFile('TS2Social.ts4script','w') as archive:archive.writestr('ts2social.pyc',importlib.util.MAGIC_NUMBER+bytes(12)+marshal.dumps(code))

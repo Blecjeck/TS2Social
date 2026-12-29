@@ -24,6 +24,7 @@ src=src.replace('# LANDLORD_CODE',open('landlords.py',encoding='utf-8').read())
 src=src.replace('# REHOUSE_CODE',open('rehouse.py',encoding='utf-8').read())
 src=src.replace('# HOMEBUY_CODE',open('homebuy.py',encoding='utf-8').read())
 src=src.replace('# MORTGAGE_CODE',open('mortgage.py',encoding='utf-8').read())
+src=src.replace('# RESALE_CODE',open('resale.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 N=types.SimpleNamespace
 class Bills22:

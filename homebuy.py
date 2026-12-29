@@ -104,6 +104,7 @@ def homebuy_tenant(h,m,now,state,offers):
         row['status']='предложение изменилось'
         if homebuy_deal(h,m,owner,offer,row,now,loan):
             del rows[key]
+            book.family.setdefault('resale',{}).setdefault('cooldown',{})[key]=now+28*DAY
             previous=book.family.get('landlords',{}).get('units',{}).get(str(old))
             if previous is not None:previous['hold']=now+DAY
             landlord_log(state,now,zid,'семья #{} купила дом за {} § | прежнее жильё #{}'.format(key,price,old))

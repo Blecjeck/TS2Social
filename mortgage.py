@@ -105,6 +105,22 @@ def process_mortgages(now):
                 row['start']+=gap
                 row['next']+=gap
                 continue
+            if household and now>=row.get('earlyCheck',row['start']+DAY) and not book.family.get('resale',{}).get('noEarly'):
+                row['earlyCheck']=now+DAY
+                balance=row['total']-row['paid']
+                if (balance>0 and now<row['start']+16*7*DAY
+                        and household.funds.money>=balance+max(5000,2*row['weekly'])
+                        and mortgage_title(household,row['zone']) and search_ready(household)
+                        and key not in book.family.get('landlords',{}).get('guests',{})):
+                    adult=next((p for p in household.sim_info_gen() if grown(p) and estate_live(p)),None)
+                    if adult and story_allow(None,adult):
+                        mortgage_payment(household,row,balance)
+                        if row['paid']==row['total']:
+                            del loans[key]
+                            msg='семья #{} | досрочно погашено {} §'.format(key,balance)
+                            landlord_log(state,now,row['zone'],msg)
+                            landlord_log(book.family.setdefault('resale',{}),now,row['zone'],msg)
+                            continue
             if now<row['next']:continue
             result=mortgage_step(state,key,row,now)
             if result:
