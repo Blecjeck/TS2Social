@@ -58,6 +58,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # LANDLORD_CODE
 # REHOUSE_CODE
 # HOMEBUY_CODE
+# MORTGAGE_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -454,7 +455,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.28 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.29 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -564,6 +565,10 @@ def install():
     @commands.Command('ts2social.inheritance',command_type=commands.CommandType.Live)
     def show_estates(_connection=None):
         report_estates(commands.CheatOutput(_connection),False)
+
+    @commands.Command('ts2social.mortgage',command_type=commands.CommandType.Live)
+    def show_mortgage(mode:str='',_connection=None):
+        report_mortgage(commands.CheatOutput(_connection),mode.lower())
 
     @commands.Command('ts2social.homebuy',command_type=commands.CommandType.Live)
     def show_homebuy(mode:str='',_connection=None):

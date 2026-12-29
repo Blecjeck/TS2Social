@@ -23,6 +23,7 @@ def furnished_price(zid):
 
 def secondary_home(tx,heirs):
     src=tx['src']
+    if str(src.id) in book.family.get('mortgage',{}).get('loans',{}):return False
     zid=src.home_zone_id
     if not zid or str(zid) in book.family.get('properties',{}):return False
     for p in heirs:

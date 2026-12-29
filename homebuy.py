@@ -12,15 +12,16 @@ def homebuy_budget(h,m,row,now):
         row.update(saved=available,weekly=now+7*DAY)
     row.update(saved=min(row['saved'],available),reserve=reserve)
 
-def homebuy_deal(h,m,owner,offer,row,now):
+def homebuy_deal(h,m,owner,offer,row,now,loan=None):
     price,zid,desc=offer
+    charge=loan['down'] if loan else price
     old=h.home_zone_id
     mgr=services.household_manager()
     bs=services.business_service()
     svc=rental_service()
     funds=h.funds
     before=funds.money
-    if (price<=0 or price>row['saved'] or before-price<row['reserve']
+    if (charge<=0 or charge>row['saved'] or before-charge<row['reserve']
             or detached_offer(zid)!=(price,desc) or unit_reserved(zid)
             or old!=row['old'] or mgr.get_by_home_zone_id(old) is not h
             or bs.get_business_manager_for_zone(old) is not m
@@ -29,7 +30,7 @@ def homebuy_deal(h,m,owner,offer,row,now):
             or m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer):
         return False
     try:
-        if not funds.try_remove(price,reason=funds.funds_transfer_loss_reason) or funds.money!=before-price:
+        if not funds.try_remove(charge,reason=funds.funds_transfer_loss_reason) or funds.money!=before-charge:
             raise RuntimeError('debit')
         svc.evict_tenant(h.id,lease_break=True)
         if h.home_zone_id or m.is_open or mgr.get_by_home_zone_id(old):
@@ -38,7 +39,7 @@ def homebuy_deal(h,m,owner,offer,row,now):
         h.move_into_zone(zid)
         if h.home_zone_id!=zid or mgr.get_by_home_zone_id(zid) is not h:
             raise RuntimeError('address')
-        if funds.money!=before-price:raise RuntimeError('balance')
+        if funds.money!=before-charge:raise RuntimeError('balance')
         return True
     except Exception:
         # A confirmed new address is a commit point, even if a later notification fails.
@@ -47,7 +48,7 @@ def homebuy_deal(h,m,owner,offer,row,now):
             raise
         try:
             if funds.money<before:
-                funds.add(min(price,before-funds.money),reason=funds.funds_transfer_gain_reason)
+                funds.add(min(charge,before-funds.money),reason=funds.funds_transfer_gain_reason)
         finally:
             if not h.home_zone_id:
                 try:
@@ -58,11 +59,14 @@ def homebuy_deal(h,m,owner,offer,row,now):
             elif h.home_zone_id==old:
                 for p in h.sim_info_gen():p.inject_into_inactive_zone(old)
         raise
+    finally:
+        if loan and h.home_zone_id==zid:mortgage_open(h,loan,now)
 
 def homebuy_tenant(h,m,now,state,offers):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     old=h.home_zone_id
     key=str(h.id)
+    if key in book.family.get('mortgage',{}).get('loans',{}):return
     owner=services.household_manager().get(m.owner_household_id)
     if not unit_owner_ready(owner) or owner is h or not search_ready(h):return
     if key in book.family.get('landlords',{}).get('guests',{}):return
@@ -88,15 +92,17 @@ def homebuy_tenant(h,m,now,state,offers):
         price,zid,desc=offer
         beds=Lots.get_household_templates_and_bed_data(zid)
         if not beds or not beds[0] or beds[0]<size or not rental_empty(zid):continue
-        if price>row['saved']:
+        loan=mortgage_offer(h,m,price,row,zid,now)
+        if price>row['saved'] and not loan:
             row['status']='дом за {} § | не хватает {} §'.format(price,price-row['saved'])
             return
         if not m.is_grace_period:
             row['ready']=True
             row['status']='накопили на дом за {} § | ждут окончания договора'.format(price)
+            if loan:row['status']='ипотека {} §/нед. | ждут окончания договора'.format(loan['weekly'])
             return
         row['status']='предложение изменилось'
-        if homebuy_deal(h,m,owner,offer,row,now):
+        if homebuy_deal(h,m,owner,offer,row,now,loan):
             del rows[key]
             previous=book.family.get('landlords',{}).get('units',{}).get(str(old))
             if previous is not None:previous['hold']=now+DAY
