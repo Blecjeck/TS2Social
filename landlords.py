@@ -135,6 +135,7 @@ def landlord_unit(m,now,state):
         row.pop('late',None)
         rental_service().evict_tenant(tid)
         if not tenant.home_zone_id and not m.is_open and not mgr.get_by_home_zone_id(zid):
+            queue_evicted(tenant,zid,now)
             landlord_log(state,now,zid,'семья #{} выселена, долг {} §'.format(tid,debt))
         else:landlord_log(state,now,zid,'игра не подтвердила выселение #{}'.format(tid))
         return
@@ -178,5 +179,9 @@ def report_landlords(out,mode):
         book.family['stamp']=now
     active=enabled and changes_enabled and family_enabled and not state.get('paused') and not book.family.get('ep15',{}).get('paused')
     out('Управление '+('ON' if active else 'OFF')+' | выселение '+('ON' if active and not state.get('noEvictions') else 'OFF'))
+    queue=state.get('search',{})
+    out('Ищут жильё | {}'.format(len(queue)))
+    for key,row in list(queue.items())[:6]:
+        out('Семья #{} | {}'.format(key,row['reason']))
     for day,zid,msg in reversed(state.get('actions',[])[-8:]):
         out('День {} | #{} | {}'.format(day,zid,msg))

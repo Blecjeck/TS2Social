@@ -125,6 +125,19 @@ def rental_plan(units,owner,people):
         place(zid,set())
     return plan,{str(z):len(c) for z,c in choices.items()}
 
+def start_ep15_lease(tenant,zid,owner,m,check_occupancy):
+    mgr=services.household_manager()
+    # Same move used by TenantApplicationService for an existing household.
+    # Household.set_household_lot_ownership opens the unit and starts the lease.
+    tenant.move_into_zone(zid)
+    if tenant.home_zone_id!=zid or mgr.get_by_home_zone_id(zid) is not tenant:
+        raise RuntimeError('EP15 move not confirmed')
+    rental_service().refresh_relationships(zid)
+    if not m.is_open or rental_service().get_property_owner_household_id(zid)!=owner.id:
+        raise RuntimeError('EP15 lease not confirmed')
+    if check_occupancy and not m.is_unit_occupied():
+        raise RuntimeError('EP15 occupancy not confirmed')
+
 def rental_fill(state,groups,people):
     from business.business_enums import BusinessType
     bs=services.business_service()
@@ -153,16 +166,7 @@ def rental_fill(state,groups,people):
             if tenant.id in settled or tenant.home_zone_id or not unit_owner_ready(owner):continue
             if property_customer(zid,owner,int(m.rent)*7,tuple(tenant.sim_info_gen())) is not tenant:continue
             if not rental_empty(zid):continue
-            # Same move used by TenantApplicationService for an existing household.
-            # Household.set_household_lot_ownership opens the unit and starts the lease.
-            tenant.move_into_zone(zid)
-            if tenant.home_zone_id!=zid or mgr.get_by_home_zone_id(zid) is not tenant:
-                raise RuntimeError('EP15 move not confirmed')
-            rental_service().refresh_relationships(zid)
-            if not m.is_open or rental_service().get_property_owner_household_id(zid)!=owner.id:
-                raise RuntimeError('EP15 lease not confirmed')
-            if (record.get('detached') or record.get('remodeled')) and not m.is_unit_occupied():
-                raise RuntimeError('EP15 occupancy not confirmed')
+            start_ep15_lease(tenant,zid,owner,m,record.get('detached') or record.get('remodeled'))
             state['lastLease']='семья #{} | {} #{} | {} §/день'.format(
                 tenant.id,'дом' if record.get('detached') else 'квартира',zid,m.rent)
             settled.add(tenant.id)

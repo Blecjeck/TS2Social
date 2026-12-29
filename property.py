@@ -101,6 +101,7 @@ def property_candidates(zid,owner,amount,people):
         if not grown(p) or not p.household or p.household.home_zone_id or not estate_live(p):continue
         h=p.household
         if h is owner or h.id in seen:continue
+        if str(h.id) in book.family.get('landlords',{}).get('search',{}):continue
         seen.add(h.id)
         if h.funds.money<amount+1000 or getattr(h,'is_dependent_household',False):continue
         if not h.available_to_populate_zone() or home_busy(h) or not story_allow('in',p):continue

@@ -56,6 +56,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # DETACHED_CODE
 # UNITS_CODE
 # LANDLORD_CODE
+# REHOUSE_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
     'mean':'grouch hateschildren snob highmaintenance selfabsorbed',
@@ -452,7 +453,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.25 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.26 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -700,6 +701,9 @@ except Exception as exc:error(exc)
 
 
 try:install_accident_guard()
+except Exception as exc:error(exc)
+
+try:install_rehousing()
 except Exception as exc:error(exc)
 
 try:install_estates()
