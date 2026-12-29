@@ -102,7 +102,9 @@ def job_day(info,s,now):
     funds.add(amount,Consts_pb2.TELEMETRY_MONEY_CAREER,sim=None,count_as_earnings=True)
     gained=funds.money-before
     verified('simoleons',info,before,funds.money,gained)
-    if gained>0:fulfill(info,'income',now)
+    if gained>0:
+        save_guest_income(info,gained)
+        fulfill(info,'income',now)
     if not job or gained<=0:return
     ident=str(job.guid64)
     old=job.user_level

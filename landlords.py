@@ -171,6 +171,9 @@ def report_landlords(out,mode):
     if rental_service() is None:return out('Служба «Сдаётся!» недоступна')
     if book.status not in ('new','loaded','saved'):return out('Журнал недоступен')
     state=book.family.setdefault('landlords',{})
+    if mode in ('guestson','guestsoff'):
+        state['stay']=mode=='guestsoff'
+        book.family['stamp']=now
     if mode in ('on','off','evicton','evictoff'):
         if mode in ('on','off'):state['paused']=mode=='off'
         else:state['noEvictions']=mode=='evictoff'
@@ -183,5 +186,9 @@ def report_landlords(out,mode):
     out('Ищут жильё | {}'.format(len(queue)))
     for key,row in list(queue.items())[:6]:
         out('Семья #{} | {}'.format(key,row['reason']))
+    guests=state.get('guests',{})
+    out('Выезд от родных {} | семей {}'.format('ON' if active and not state.get('stay') else 'OFF',len(guests)))
+    for key,row in list(guests.items())[:6]:
+        out('У семьи #{} | учтено {} § | {}'.format(key,row['saved'],row['reason']))
     for day,zid,msg in reversed(state.get('actions',[])[-8:]):
         out('День {} | #{} | {}'.format(day,zid,msg))

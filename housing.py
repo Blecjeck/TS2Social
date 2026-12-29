@@ -145,7 +145,7 @@ def vacant_home(h):
                 if weight>best[0]:best=weight,zid
     return best[1]
 
-def relocate(group,stay,amount,split):
+def relocate(group,stay,amount,split,lease=None):
     from sims.household_enums import HouseholdChangeOrigin
     from sims.funds import transfer_funds
     mgr=services.household_manager()
@@ -165,7 +165,10 @@ def relocate(group,stay,amount,split):
             raise RuntimeError('funds transfer rejected')
         if (src.funds.money,dst.funds.money)!=(before[0]-amount,before[1]+amount):
             raise RuntimeError('balance mismatch')
+        if lease is not None:lease(dst)
     except Exception:
+        # Never undo membership after the game has assigned the new address.
+        if lease is not None and dst.home_zone_id:raise
         # Compensate even if the game raised after a debit or a switch.
         try:
             excess=dst.funds.money-before[1]
@@ -182,7 +185,7 @@ def relocate(group,stay,amount,split):
         dst.copy_rewards_inventory_from_household(src)
         if src.home_zone_id:src.clear_household_lot_ownership()
         src.destroy_household_if_empty()
-    if split:
+    if split and lease is None:
         zid=vacant_home(dst)
         if zid and not services.get_persistence_service().get_zone_proto_buff(zid).household_id:
             dst.move_into_zone(zid)

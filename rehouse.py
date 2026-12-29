@@ -63,6 +63,7 @@ def search_relatives(h,members):
                 q=estate_person(sid)
                 if not q or not estate_live(q) or not grown(q):continue
                 dst=q.household
+                if str(dst.id) in book.family.get('landlords',{}).get('guests',{}):continue
                 if dst is h or not dst.home_zone_id or dst.free_slot_count<len(members):continue
                 if dst.funds.money+h.funds.money>dst.funds.MAX_FUNDS:continue
                 if not search_ready(dst) or not story_allow('in',q):continue
@@ -96,7 +97,12 @@ def find_address(h,row,flats,now):
     host=search_relatives(h,members)
     if host and not h.home_zone_id:
         target=host.household_id
-        relocate(members,host,h.funds.money,False)
+        guests=dict(ids=[p.sim_id for p in members],old=row['old'],saved=h.funds.money,
+                    reserve=max(1000,host.household.funds.money),next=now+3*DAY,
+                    reason='обустройство у родных')
+        relocate(members,host,guests['saved'],False)
+        guests['family']=guest_family(host.household)
+        book.family['landlords'].setdefault('guests',{})[str(target)]=guests
         return 'переехала к родным в семью #{}'.format(target)
 
 def process_rehousing(now):
@@ -123,4 +129,80 @@ def process_rehousing(now):
         except Exception as exc:
             row['reason']='ошибка '+type(exc).__name__
             landlord_log(state,now,row['old'],'семья #{} | {}'.format(key,row['reason']))
+            error(exc)
+
+def guest_family(h):
+    return sorted([[p.sim_id,getattr(p,'spouse_sim_id',0) or 0] for p in h.sim_info_gen()])
+
+def save_guest_income(info,gained):
+    state=book.family.get('landlords',{})
+    row=state.get('guests',{}).get(str(info.household_id))
+    if row and info.sim_id in row['ids'] and not state.get('stay') and rehousing_enabled():
+        # The wage is already in household funds. Only record a claim on it.
+        row['saved']+=int(gained)//2
+
+def guest_move(h,row,flats):
+    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    ids=set(row['ids'])
+    people=list(h.sim_info_gen())
+    group=[p for p in people if p.sim_id in ids]
+    adult=next((p for p in group if grown(p) and estate_live(p)),None)
+    if not adult or not any(grown(p) and estate_live(p) for p in people if p.sim_id not in ids):
+        return 'нет взрослого в одной из семей'
+    if not search_ready(h):return 'семья занята'
+    reason=move_permission(adult,None,True)
+    if reason:return reason
+    amount=min(row['saved'],h.funds.money-row['reserve'])
+    limit=(amount-1000)//14
+    if limit<1:return 'недостаточно свободных денег'
+    rejected=row.setdefault('rejected',[])
+    for rent,zid,owner,m in flats:
+        if rent>limit:break
+        if zid in rejected:continue
+        if owner is h or zid==row['old'] or m.is_open or m.rent!=rent:continue
+        if not rental_empty(zid) or m.owner_household_id!=owner.id:continue
+        beds=Lots.get_household_templates_and_bed_data(zid)
+        if not beds or not beds[0] or beds[0]<sum(p.is_human for p in group):continue
+        def sign(dst):
+            if not story_allow('in',adult) or (Lots.get_household_weight(dst,*beds) or 0)<=0:
+                rejected.append(zid)
+                raise ValueError('household not eligible')
+            if (m.is_open or m.rent!=rent or not rental_empty(zid) or m.owner_household_id!=owner.id
+                    or services.business_service().get_business_manager_for_zone(zid) is not m):
+                raise RuntimeError('rental changed')
+            start_ep15_lease(dst,zid,owner,m,True)
+        group.sort(key=lambda p:p is not adult)
+        relocate(group,None,amount,True,lease=sign)
+        return (zid,rent,amount)
+    row['rejected']=[]
+    return 'нет квартиры до {} §/день'.format(limit)
+
+def process_guest_moves(now):
+    state=book.family.get('landlords',{})
+    guests=state.get('guests',{})
+    if not guests or state.get('stay') or not rehousing_enabled() or rental_service() is None:return
+    stories=services.get_story_progression_service()
+    if not stories or not stories.story_progression_enabled:return
+    flats=None
+    for key,row in list(guests.items()):
+        if now<row['next']:continue
+        row['next']=now+DAY
+        book.family['stamp']=now
+        try:
+            h=services.household_manager().get(int(key))
+            if not estate_home(h) or not h.home_zone_id or guest_family(h)!=row['family']:
+                del guests[key]
+                landlord_log(state,now,row['old'],'выезд отменён | семья #{} изменилась'.format(key))
+                continue
+            if flats is None:flats=sorted(search_flats(now,state),key=lambda x:x[:2])
+            result=guest_move(h,row,flats)
+            if isinstance(result,str):
+                row['reason']=result
+                continue
+            zid,rent,amount=result
+            del guests[key]
+            landlord_log(state,now,zid,'от родных #{} | бюджет {} § | аренда {} §/день'.format(key,amount,rent))
+        except Exception as exc:
+            row['reason']='переезд не подтверждён | '+type(exc).__name__
+            landlord_log(state,now,row['old'],row['reason'])
             error(exc)
