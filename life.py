@@ -384,6 +384,7 @@ def background_tick(handle):
                 else:background_one(info,now)
             except Exception as exc:error(exc)
         guard_effect(manage_rentals,now)
+        guard_effect(process_homebuy,now)
         guard_effect(process_rehousing,now)
         guard_effect(process_guest_moves,now)
         guard_effect(process_rentals,now,people)

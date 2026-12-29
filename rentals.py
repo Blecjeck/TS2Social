@@ -49,6 +49,8 @@ def rental_investor(people,price):
     for p in people:
         if not grown(p) or not estate_live(p) or pack_reserved(p):continue
         h=p.household
+        buying=book.family.get('homebuy',{})
+        if not buying.get('paused') and str(h.id) in buying.get('plans',{}):continue
         if not h.home_zone_id or h.funds.money<price+max(10000,price//4):continue
         if getattr(h,'is_dependent_household',False) or services.get_plex_service().is_zone_a_plex(h.home_zone_id):continue
         if home_busy(h) or not story_allow(None,p):continue
