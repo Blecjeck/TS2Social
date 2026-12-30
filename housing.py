@@ -88,7 +88,9 @@ def home_busy(h,allow_retained=False):
         for manager in managers.values():
             zone=getattr(manager,'business_zone_id',0)
             row=book.family.get('ep15',{}).get('buildings',{}).get(str(zone),{})
-            if not row.get('retained') or row.get('owner')!=h.id or zone==services.current_zone_id():return True
+            if not row:
+                row=next((r for r in unit_records() if zone in r['units']),{})
+            if not (row.get('detached') or row.get('remodeled')) or row.get('owner')!=h.id or zone==services.current_zone_id():return True
     for p in h.sim_info_gen():
         ref=getattr(p,'_sim_ref',None)
         if p.is_instanced() or (ref is not None and (not callable(ref) or ref() is not None)):return True

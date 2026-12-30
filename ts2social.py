@@ -62,6 +62,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # MARKET_CODE
 # OWNERS_CODE
 # DIRECT_CODE
+# PORTFOLIO_CODE
 # RESALE_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
@@ -459,7 +460,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.33 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.34 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -573,6 +574,10 @@ def install():
     @commands.Command('ts2social.resale',command_type=commands.CommandType.Live)
     def show_resale(mode:str='',_connection=None):
         report_resale(commands.CheatOutput(_connection),mode.lower())
+
+    @commands.Command('ts2social.portfolio',command_type=commands.CommandType.Live)
+    def show_portfolio(mode:str='',_connection=None):
+        report_portfolio(commands.CheatOutput(_connection),mode.lower())
 
     @commands.Command('ts2social.mortgage',command_type=commands.CommandType.Live)
     def show_mortgage(mode:str='',_connection=None):

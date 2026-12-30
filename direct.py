@@ -54,7 +54,7 @@ def direct_close(s,b,terms,market,state,now):
             if seller.home_zone_id or net<1000+14*unit.rent:raise RuntimeError('rent budget')
             start_ep15_lease(seller,kept,buyer,unit,True)
         if buyer.funds.money!=plan[0] or seller.funds.money!=net:raise RuntimeError('closing balance')
-        record=dict(units=[kept],owner=buyer.id,price=b['value'],detached=True,retained=True,
+        record=dict(units=[kept],owner=buyer.id,price=b['value'],detached=True,retained=True,acquired=now,
                     description=desc,lot=unit_lot(kept))
     except Exception as exc:
         def unregister():

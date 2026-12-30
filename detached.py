@@ -36,13 +36,14 @@ def detached_candidates(state):
             offer=detached_offer(zid)
             if offer:yield offer[0],zid,offer[1]
 
-def detached_purchase(h,zid,price,desc,retained=False):
+def detached_purchase(h,zid,price,desc,retained=False,finance=None):
     from business.business_enums import BusinessType
     bs=services.business_service()
     funds=h.funds
     before=funds.money
-    if price<=0 or (not retained and before-price<max(10000,price//4)):return False
-    if not estate_home(h) or home_busy(h) or detached_offer(zid)!=(price,desc):return False
+    charge=0 if retained else (finance['down'] if finance else price)
+    if price<=0 or (not retained and (charge<=0 or before-charge<5000)):return False
+    if not estate_home(h) or home_busy(h,not retained) or detached_offer(zid)!=(price,desc):return False
     kind=BusinessType.RENTAL_UNIT
     old=services.get_rent(desc)
     if old is None:return False
@@ -62,7 +63,6 @@ def detached_purchase(h,zid,price,desc,retained=False):
             if services.get_rent(desc)!=rate:return False
         unit.on_zone_load()
         if unit.is_open or unit.rent!=rate or not rental_empty(zid):return False
-        charge=0 if retained else price
         if funds.money!=before or (charge and not funds.try_remove(charge,reason=funds.funds_transfer_loss_reason)):
             raise RuntimeError('EP15 house debit rejected')
         if funds.money!=before-charge:raise RuntimeError('EP15 house balance mismatch')
@@ -86,16 +86,21 @@ def buy_detached(state,now,people):
         if now>=due:blocked.pop(key)
     for price,zid,desc in sorted(detached_candidates(state)):
         if str(zid) in blocked:continue
-        buyer=rental_investor(people,price)
-        if not buyer:
+        choice=portfolio_buyer(people,state,price,now)
+        if not choice:
             state['status']='нет покупателя для свободного дома'
             continue
-        if not detached_purchase(buyer.household,zid,price,desc):
+        buyer,note=choice
+        record=dict(units=[zid],owner=buyer.id,price=price,acquired=now,
+                    detached=True,description=desc,lot=unit_lot(zid))
+        if note:record['finance']=note
+        if not detached_purchase(buyer,zid,price,desc,finance=note):
             blocked[str(zid)]=now+7*DAY
             state['status']='игра не подтвердила ставку дома #{}'.format(zid)
             return
-        state['buildings'][str(zid)]=dict(units=[zid],owner=buyer.household_id,price=price,
-            detached=True,description=desc,lot=unit_lot(zid))
+        state['buildings'][str(zid)]=record
+        landlord_log(state,now,zid,'семья #{} | цена {} § | взнос {} §'.format(
+            buyer.id,price,note['down'] if note else price))
         state.update(preferHouse=False,buy=now+7*DAY,status='целый дом #{} оформлен в аренду'.format(zid))
         return
 
