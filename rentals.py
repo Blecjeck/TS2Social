@@ -101,7 +101,8 @@ def rental_plan(units,owner,people):
         m=bs.get_business_manager_for_zone(zid)
         if not m or m.business_type!=BusinessType.RENTAL_UNIT or m.owner_household_id!=owner.id:continue
         if m.is_open or not rental_empty(zid) or not m.rent or not 0<m.rent<4294967295:continue
-        choices[zid]=property_candidates(zid,owner,int(m.rent)*7,people)
+        if m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer:continue
+        choices[zid]=property_candidates(zid,owner,int(m.rent)*14,people,daily_rent=int(m.rent))
         for _,_,_,h in choices[zid]:options[h.id]=options.get(h.id,0)+1
     for choices_here in choices.values():
         choices_here.sort(key=lambda c:options[c[-1].id])
@@ -162,7 +163,8 @@ def rental_fill(state,groups,people):
             if not m or m.business_type!=BusinessType.RENTAL_UNIT or m.owner_household_id!=owner.id:continue
             if m.is_open or not rental_empty(zid) or not m.rent or not 0<m.rent<4294967295:continue
             if tenant.id in settled or tenant.home_zone_id or not unit_owner_ready(owner):continue
-            if property_customer(zid,owner,int(m.rent)*7,tuple(tenant.sim_info_gen())) is not tenant:continue
+            if m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer:continue
+            if property_customer(zid,owner,int(m.rent)*14,tuple(tenant.sim_info_gen()),daily_rent=int(m.rent)) is not tenant:continue
             if not rental_empty(zid):continue
             try:
                 start_ep15_lease(tenant,zid,owner,m,True)

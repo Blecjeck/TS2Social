@@ -183,7 +183,10 @@ def report_landlords(out,mode):
     active=enabled and changes_enabled and family_enabled and not state.get('paused') and not book.family.get('ep15',{}).get('paused')
     out('Управление '+('ON' if active else 'OFF')+' | выселение '+('ON' if active and not state.get('noEvictions') else 'OFF'))
     queue=state.get('search',{})
-    out('Ищут жильё | {}'.format(len(queue)))
+    out('После выселения ищут жильё | {}'.format(len(queue)))
+    summary=state.get('addressSummary')
+    if summary:
+        out('Без адреса | день {day} | проверено {checked} | аренда {rented} | к родным {hosted} | ждут {waiting} | ошибки {errors}'.format(**summary))
     for key,row in list(queue.items())[:6]:
         out('Семья #{} | {}'.format(key,row['reason']))
     guests=state.get('guests',{})

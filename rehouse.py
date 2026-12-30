@@ -1,4 +1,4 @@
-# A household enters this queue only after losing its address in an eviction.
+# Keep eviction claims separate from daily searches by households with no prior address.
 def rehousing_enabled():
     market=book.family.get('ep15',{})
     return (enabled and changes_enabled and family_enabled and
@@ -54,6 +54,12 @@ def search_flats(now,state):
             if not unit_owner_ready(owner) or not rental_empty(zid):continue
             yield int(m.rent),zid,owner,m
 
+def address_budget(h):
+    weekly=buyout_weekly(h)
+    for r in unit_records():
+        if r.get('finance'):weekly+=share_weekly(r,h)
+    return max(0,(h.funds.money-1000-2*weekly)//14)
+
 def search_relatives(h,members):
     best=None
     for p in members:
@@ -67,6 +73,10 @@ def search_relatives(h,members):
                 if dst is h or not dst.home_zone_id or dst.free_slot_count<len(members):continue
                 if dst.funds.money+h.funds.money>dst.funds.MAX_FUNDS:continue
                 if not search_ready(dst) or not story_allow('in',q):continue
+                loan=book.family.get('mortgage',{}).get('loans',{}).get(str(dst.id))
+                if loan and (loan.get('auction') or loan.get('vacated')):continue
+                unit=services.business_service().get_business_manager_for_zone(dst.home_zone_id)
+                if unit and getattr(unit,'overdue_rent',0):continue
                 bond=p.relationship_tracker.get_relationship_score(sid) or 0
                 if bond<0:continue
                 key=(bond,-rank,dst.free_slot_count,-sid)
@@ -79,8 +89,9 @@ def find_address(h,row,flats,now):
     adult=next((p for p in members if grown(p) and estate_live(p)),None)
     row['reason']='семья занята или въезд запрещён'
     if not adult or not search_ready(h,True) or not story_allow('in',adult):return
-    limit=max(0,(h.funds.money-1000)//14)
+    limit=address_budget(h)
     row['reason']='лимит {} §/день, нет подходящей квартиры или родных'.format(limit)
+    size=sum(p.is_human for p in members)
     if limit and h.available_to_populate_zone():
         for rent,zid,owner,m in flats:
             if rent>limit:break
@@ -88,11 +99,13 @@ def find_address(h,row,flats,now):
             if not rental_empty(zid) or m.owner_household_id!=owner.id:continue
             if any(zid in r['units'] and h in share_homes(r).values() for r in unit_records()):continue
             beds=Lots.get_household_templates_and_bed_data(zid)
-            if not beds or (Lots.get_household_weight(h,*beds) or 0)<=0:continue
+            if not beds or not beds[0] or beds[0]<size or (Lots.get_household_weight(h,*beds) or 0)<=0:continue
+            if not unit_owner_ready(owner) or m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer:continue
             if h.home_zone_id or services.business_service().get_business_manager_for_zone(zid) is not m:return
             start_ep15_lease(h,zid,owner,m,True)
+            row['destination']=zid
             return 'сняла квартиру #{} за {} §/день'.format(zid,rent)
-    if home_busy(h):return
+    if home_busy(h) or not story_allow('out',adult):return
     if not empty_inventory(h):
         row['reason']+=' | объединение отложено из-за багажа семьи'
         return
@@ -102,9 +115,17 @@ def find_address(h,row,flats,now):
         guests=dict(ids=[p.sim_id for p in members],old=row['old'],saved=h.funds.money,
                     reserve=max(1000,host.household.funds.money),next=now+3*DAY,
                     reason='обустройство у родных')
-        relocate(members,host,guests['saved'],False)
-        guests['family']=guest_family(host.household)
-        book.family['landlords'].setdefault('guests',{})[str(target)]=guests
+        dst=host.household
+        balance=dst.funds.money
+        row['destination']=dst.home_zone_id
+        try:
+            relocate(members,host,guests['saved'],False)
+        finally:
+            # A notification can fail after membership and funds have committed.
+            if all(p.household_id==target for p in members) and dst.funds.money==balance+guests['saved']:
+                guests['family']=guest_family(dst)
+                book.family['landlords'].setdefault('guests',{})[str(target)]=guests
+        row['hosted']=True
         return 'переехала к родным в семью #{}'.format(target)
 
 def process_rehousing(now):
@@ -134,6 +155,49 @@ def process_rehousing(now):
         except Exception as exc:
             row['reason']='ошибка '+type(exc).__name__
             landlord_log(state,now,row['old'],'семья #{} | {}'.format(key,row['reason']))
+            error(exc)
+
+def process_address_search(now,people):
+    # Run after evictions, ordinary purchases and moves by existing guests.
+    if not rehousing_enabled() or rental_service() is None:return
+    state=book.family.setdefault('landlords',{})
+    if now<state.get('addressNext',0):return
+    stories=services.get_story_progression_service()
+    if not stories or not stories.story_progression_enabled:return
+    state['addressNext']=now+DAY
+    book.family['stamp']=now
+    homes={}
+    for p in people:
+        if not p or not p.household or p.household.home_zone_id or not p.is_npc:continue
+        if grown(p):homes[p.household_id]=p.household
+    # Rotate first choice of the cheapest units between daily passes.
+    ids=sorted(homes)
+    if ids:
+        offset=(now//DAY)%len(ids)
+        ids=ids[offset:]+ids[:offset]
+    flats=None
+    summary=dict(day=now//DAY+1,checked=0,rented=0,hosted=0,waiting=0,errors=0)
+    state['addressSummary']=summary
+    for hid in ids:
+        h=homes[hid]
+        key=str(hid)
+        try:
+            if h.home_zone_id or key in state.get('search',{}) or key in state.get('guests',{}):continue
+            if key in book.family.get('mortgage',{}).get('loans',{}) or awaiting_home_auction(key,now):continue
+            if not search_ready(h,True):continue
+            if flats is None:flats=sorted(search_flats(now,state),key=lambda x:x[:2])
+            summary['checked']+=1
+            row=dict(old=0)
+            result=find_address(h,row,flats,now)
+            if not result:
+                summary['waiting']+=1
+                continue
+            summary['hosted' if row.get('hosted') else 'rented']+=1
+            book.family.get('homebuy',{}).get('plans',{}).pop(key,None)
+            landlord_log(state,now,row['destination'],'семья #{} без адреса | {}'.format(key,result))
+        except Exception as exc:
+            summary['errors']+=1
+            landlord_log(state,now,0,'поиск жилья #{} | {}'.format(key,type(exc).__name__))
             error(exc)
 
 def guest_family(h):
