@@ -182,6 +182,37 @@ def guest_move(h,row,flats):
     row['rejected']=[]
     return 'нет квартиры до {} §/день'.format(limit)
 
+def guest_vacant_home(h,row,offers,now):
+    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    if book.family.get('homebuy',{}).get('paused'):return False
+    candidate=guest_bid_plan(h,row,None,now)
+    if not candidate:return False
+    budget=candidate[1][2]
+    size=sum(p.is_human for p in budget['guests'])
+    if not offers:
+        buildings=book.family.get('ep15',{}).get('buildings',{})
+        offers.append(sorted(detached_candidates(dict(buildings=buildings))))
+    for price,zid,desc in offers[0]:
+        if price>budget['saved']*5:break
+        beds=Lots.get_household_templates_and_bed_data(zid)
+        if not beds or not beds[0] or beds[0]<size:continue
+        if unit_reserved(zid) or detached_offer(zid)!=(price,desc):continue
+        loan=mortgage_offer(None,None,price,budget,zid,now)
+        if price>budget['saved'] and not loan:break
+        def buy(dst):
+            if dst.home_zone_id or not search_ready(dst) or unit_reserved(zid):return False
+            if detached_offer(zid)!=(price,desc):return False
+            target=dst.funds.money-(loan['down'] if loan else price)
+            if target<budget['reserve']:return False
+            market_balance(dst,target)
+            dst.move_into_zone(zid)
+            if not mortgage_title(dst,zid) or dst.funds.money!=target:
+                raise RuntimeError('guest home title or balance')
+            if loan:mortgage_open(dst,loan,now)
+            return True
+        return guest_purchase(h,budget,zid,price,loan,now,buy)
+    return False
+
 def process_guest_moves(now):
     state=book.family.get('landlords',{})
     guests=state.get('guests',{})
@@ -189,6 +220,7 @@ def process_guest_moves(now):
     stories=services.get_story_progression_service()
     if not stories or not stories.story_progression_enabled:return
     flats=None
+    offers=[]
     for key,row in list(guests.items()):
         if now<row['next']:continue
         row['next']=now+DAY
@@ -202,6 +234,9 @@ def process_guest_moves(now):
             if awaiting_home_auction(key,now):
                 row['reason']='лидируют на аукционе, ждут итогов'
                 continue
+            if not book.family.get('resale',{}).get('failure'):
+                if guest_vacant_home(h,row,offers,now):continue
+                if book.family.get('resale',{}).get('failure'):return
             if flats is None:flats=sorted(search_flats(now,state),key=lambda x:x[:2])
             result=guest_move(h,row,flats)
             if isinstance(result,str):

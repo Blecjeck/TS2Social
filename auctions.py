@@ -80,7 +80,7 @@ def guest_bid_plan(host,row,beds,now):
     ids=set(row['ids'])
     members=list(host.sim_info_gen())
     group=[p for p in members if p.sim_id in ids]
-    if not ids or len(group)!=len(ids) or sum(p.is_human for p in group)>beds[0]:return
+    if not ids or len(group)!=len(ids) or (beds and sum(p.is_human for p in group)>beds[0]):return
     if not any(grown(p) and estate_live(p) for p in members if p.sim_id not in ids):return
     adult=next((p for p in group if grown(p) and estate_live(p) and not move_permission(p,None,True)),None)
     if not adult:return
@@ -109,12 +109,29 @@ def guest_bid_plan(host,row,beds,now):
     return adult,(None,None,budget)
 
 def guest_auction_close(seller,note,host,budget,price,loan,now):
+    def close(dst):
+        plan=(None,None,dict(old=0,reserve=5000,fromHost=host.id))
+        return resident_close(seller,note,dst,plan,price,loan,now)
+    return guest_purchase(host,budget,note['zone'],price,loan,now,close,seller,note)
+
+def guest_purchase(host,budget,zone,price,loan,now,close,seller=None,note=None):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     state=book.family['landlords']
     key=str(host.id)
+    errors=book.family['ep15'] if note is not None else book.family.setdefault('resale',{})
     row=state['guests'].get(key)
     if not row or state.get('stay') or guest_family(host)!=row['family']:return False
     if budget['old']!=[host.home_zone_id,sorted(row['ids'])]:return False
+    if not rehousing_enabled() or book.family.get('homebuy',{}).get('paused'):return False
+    if note is None and (errors.get('failure') or awaiting_home_auction(key,now)):return False
+    beds=Lots.get_household_templates_and_bed_data(zone)
+    if not beds or not beds[0]:return False
+    current=guest_bid_plan(host,row,beds,now)
+    if not current:return False
+    budget=current[1][2]
+    if loan:
+        if loan!=mortgage_offer(None,None,price,budget,zone,now):return False
+    elif budget['saved']<price:return False
     amount=budget['amount']
     if amount>min(row['saved'],host.funds.money-row['reserve']):return False
     group=budget['guests']
@@ -125,32 +142,44 @@ def guest_auction_close(seller,note,host,budget,price,loan,now):
         if (host.home_zone_id!=budget['old'][0] or host.funds.money!=before-amount
                 or dst.funds.money!=amount or sorted(s.sim_id for s in dst.sim_info_gen())!=budget['old'][1]):
             raise RuntimeError('guest split changed')
-        plan=(None,None,dict(old=0,reserve=5000,fromHost=host.id))
-        if not resident_close(seller,note,dst,plan,price,loan,now):
+        if not close(dst):
             raise RuntimeError('guest purchase rejected')
     try:
         relocate(group,None,amount,True,lease=purchase)
     except Exception as exc:
         dst=group[0].household
-        if not dst or dst is host or dst.home_zone_id!=note['zone']:
+        if not dst or dst is host or dst.home_zone_id!=zone:
             if host.funds.money!=before or guest_family(host)!=row['family']:
-                book.family['ep15']['failure']='не подтверждён возврат гостей в семью #{}'.format(key)
+                errors['failure']='не подтверждён возврат гостей в семью #{}'.format(key)
                 raise
-            if not mortgage_title(seller,note['zone']) or book.family['ep15'].get('failure'):raise
+            if note is None:
+                if errors.get('failure'):raise
+                row['reason']='покупка отменена | '+type(exc).__name__
+                landlord_log(state,now,zone,row['reason'])
+                return False
+            if not mortgage_title(seller,zone) or book.family['ep15'].get('failure'):raise
             # Leave the other bids available for the next settlement pass.
             lot=note['auction']
             lot['bids'].pop(key,None)
             lot.get('moves',{}).pop(key,None)
             row['reason']='покупка отменена, продолжают поиск жилья'
-            auction_log(now,note['zone'],'выезд от родных #{} отменён | {}'.format(key,type(exc).__name__))
+            auction_log(now,zone,'выезд от родных #{} отменён | {}'.format(key,type(exc).__name__))
             return False
-        note['vacated']=True
+        if note is not None:note['vacated']=True
         if loan and str(dst.id) not in book.family.get('mortgage',{}).get('loans',{}):
             mortgage_open(dst,loan,now)
-        book.family['ep15']['failure']='проверьте покупку дома #{}'.format(note['zone'])
+        errors['failure']='проверьте покупку дома #{}'.format(zone)
         error(exc)
     state['guests'].pop(key,None)
-    landlord_log(state,now,note['zone'],'выезд от родных #{} | новая семья #{} | переехали {} | бюджет {} §'.format(
+    if note is None:
+        dst=group[0].household
+        book.family.setdefault('resale',{}).setdefault('cooldown',{})[str(dst.id)]=now+28*DAY
+        for p in group:guard_effect(p.inject_into_inactive_zone,zone)
+        landlord_log(book.family.setdefault('homebuy',{}),now,zone,
+            'от родных #{} | семья #{} | {} | цена {} § | {}'.format(key,dst.id,
+            'у собственника' if seller else 'свободный дом',price,
+            'ипотека {} §/нед.'.format(loan['weekly']) if loan else 'без кредита'))
+    landlord_log(state,now,zone,'выезд от родных #{} | новая семья #{} | переехали {} | бюджет {} §'.format(
         key,group[0].household_id,len(group),amount))
     return True
 
