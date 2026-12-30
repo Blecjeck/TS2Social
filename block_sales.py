@@ -123,7 +123,7 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
     row.update(owner=buyer.id,acquired=now)
     if not inherit:
         row['lastSale']=now
-        for field in ('shares','rentPending','shareDue','rentTurn','paymentTurn'):row.pop(field,None)
+        for field in ('shares','rentPending','shareDue','rentTurn','paymentTurn','stakeOffer','stakeAfter','lastStake'):row.pop(field,None)
     for z,m,t,_,_ in units:
         entry=book.family.get('landlords',{}).get('units',{}).get(str(z))
         if entry and entry.get('owner')==seller.id:entry['owner']=buyer.id
@@ -142,6 +142,7 @@ def process_block_sales(now,people):
     groups={tuple(u):g for u,g in rental_groups() if len(u)>1}
     for key,row in list(state['buildings'].items()):
         if row.get('detached') or row.get('layoutBlocked'):continue
+        if row.get('stakeOffer') or now<row.get('lastStake',-28*DAY)+28*DAY:continue
         group=groups.get(tuple(row['units']))
         if not group or now<row.get('lastSale',-28*DAY)+28*DAY:continue
         seller=services.household_manager().get(row['owner'])

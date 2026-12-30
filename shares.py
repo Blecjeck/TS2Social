@@ -53,6 +53,8 @@ def inherit_shares(tx,key,row,primary=None):
             for sid,part in share_split(amount,{i:1 for i in ids}).items():
                 ledger[sid]=ledger.get(sid,0)+part
     row['shares']=weights
+    row.pop('stakeOffer',None)
+    row['stakeAfter']=tx['time']+7*DAY
     for sid in ids:
         if primary and sid==str(primary.sim_id):continue
         tx.setdefault('assets',[]).append((int(sid),'доля дома #{}'.format(key),
@@ -146,7 +148,13 @@ def share_sale(row,buyer,cash):
     homes=share_homes(row)
     if not homes or any(row.get('rentPending',{}).values()):return
     amounts={}
-    for sid,amount in share_split(cash,row['shares']).items():
+    note=row.get('finance')
+    balance=note['total']-note['paid'] if note else 0
+    prices=stake_prices(row,cash+balance)
+    if not prices:return
+    for sid,(gross,debt) in prices.items():
+        amount=gross-debt
+        if amount<0:return
         h=homes[sid]
         if buyer is h or not block_party(h):return
         amounts[h.id]=amounts.get(h.id,0)+amount
@@ -157,9 +165,16 @@ def share_sale(row,buyer,cash):
         payouts.append((h,h.funds.money,amount))
     return payouts
 
-def report_shares(out):
-    clock()
+def report_shares(out,mode=''):
+    now=clock()
     if book.status not in ('new','loaded','saved'):return out('Журнал недоступен')
+    state=book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))
+    if mode in ('on','off'):
+        state['noStakes']=mode=='off'
+        book.family['stamp']=now
+        if mode=='off':
+            for r in state['buildings'].values():r.pop('stakeOffer',None)
+    out('Торговля долями '+('OFF' if state.get('noStakes') or state.get('noSales') else 'ON'))
     found=False
     for key,row in book.family.get('ep15',{}).get('buildings',{}).items():
         weights=row.get('shares')
@@ -168,9 +183,17 @@ def report_shares(out):
         weekly=row.get('finance',{}).get('weekly',0)
         parts=share_split(weekly,weights,row.get('paymentTurn',0))
         out('Дом #{} | зарегистрирован за семьёй #{}'.format(key,row['owner']))
+        listing=row.get('stakeOffer')
+        if listing and listing.get('cash') is not None:
+            seller=estate_person(int(listing['sid']))
+            out('Продаёт {} | выплата {} § | долг {} § | {}'.format(
+                display_name(seller) if seller else listing['sid'],listing['cash'],listing['debt'],
+                'открытая продажа' if now>=listing['since']+7*DAY else 'приоритет совладельцев'))
         for sid,w in weights.items():
             p=estate_person(int(sid))
             out('{} | {}/{} | {} §/нед. | долг {} § | к выплате {} §'.format(
                 display_name(p) if p else '#'+sid,w,sum(weights.values()),parts[sid],
                 row.get('shareDue',{}).get(sid,0),row.get('rentPending',{}).get(sid,0)))
     if not found:out('Совместных домов пока нет')
+    for day,zid,msg in reversed(state.get('stakeLog',[])[-5:]):
+        out('День {} | дом #{} | {}'.format(day,zid,msg))
