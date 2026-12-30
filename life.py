@@ -385,6 +385,7 @@ def background_tick(handle):
             except Exception as exc:error(exc)
         guard_effect(manage_rentals,now)
         guard_effect(process_resale,now,people)
+        guard_effect(pay_share_rent,now)
         guard_effect(process_mortgages,now)
         guard_effect(process_portfolio,now)
         guard_effect(process_block_sales,now,people)

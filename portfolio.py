@@ -11,7 +11,7 @@ def portfolio_terms(h,state,price,now,assume=None):
     if primary:
         if primary['zone']!=h.home_zone_id or portfolio_due(primary,now):return
         weekly=primary['weekly']
-    owned=[r for r in state['buildings'].values() if r['owner']==h.id]
+    owned=[r for r in state['buildings'].values() if r['owner']==h.id or h in share_homes(r).values()]
     if owned and state.get('singleOnly'):return
     for r in owned:
         if r.get('layoutBlocked') or now<r.get('acquired',-7*DAY)+7*DAY:return
@@ -21,7 +21,7 @@ def portfolio_terms(h,state,price,now,assume=None):
         note=r.get('finance')
         if note:
             if portfolio_due(note,now):return
-            weekly+=note['weekly']
+            weekly+=share_weekly(r,h)
     # Keep two instalments of every loan in addition to living expenses.
     available=h.funds.money-5000-2*weekly
     if assume is not None:
@@ -68,6 +68,7 @@ def portfolio_step(state,key,r,now,active):
     bs=services.business_service()
     managers=[bs.get_business_manager_for_zone(z) for z in r['units']]
     if (not active or gap>DAY or not estate_home(h) or r.get('layoutBlocked') or not managers
+            or (r.get('shares') and not share_homes(r))
             or any(not m or m.owner_household_id!=r['owner'] for m in managers)):
         note['start']+=gap
         note['next']+=gap
@@ -80,7 +81,9 @@ def portfolio_step(state,key,r,now,active):
         return
     note['next']=now+DAY
     due=portfolio_due(note,now)
-    if due:
+    if due and r.get('shares'):
+        share_payment(state,key,r,due,now)
+    elif due:
         amount=mortgage_payment(h,note,due)
         if amount:landlord_log(state,now,int(key),'семья #{} | платёж {} §'.format(h.id,amount))
     if note['paid']>=note['total']:
@@ -94,7 +97,7 @@ def portfolio_step(state,key,r,now,active):
         return
     late=max(0,(now-oldest)//DAY)
     note['status']='просрочка {} §, {} дн.'.format(due,late)
-    if late<21 or book.family.get('mortgage',{}).get('noLoss'):return
+    if late<21 or book.family.get('mortgage',{}).get('noLoss') or any(r.get('rentPending',{}).values()):return
     # Never terminate a tenant's contract for the owner's debt.
     if r.get('apartments') and not r.get('detached'):
         block_repossess(state,key,r,h,adult,managers,now)

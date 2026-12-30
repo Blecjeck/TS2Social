@@ -110,7 +110,7 @@ def process_mortgages(now):
                 balance=row['total']-row['paid']
                 if (balance>0 and now<row['start']+16*7*DAY
                         and household.funds.money>=balance+max(5000,2*row['weekly'])+sum(
-                            2*r['finance']['weekly'] for r in unit_records() if r['owner']==household.id and r.get('finance'))
+                            2*share_weekly(r,household) for r in unit_records() if r.get('finance'))
                         and mortgage_title(household,row['zone']) and search_ready(household,True)
                         and key not in book.family.get('landlords',{}).get('guests',{})):
                     adult=next((p for p in household.sim_info_gen() if grown(p) and estate_live(p)),None)

@@ -43,6 +43,13 @@ def settle_block_estate(tx):
         tenants={t.id for _,_,t,_,_ in units if t}
         heir=resident
         if not heir:
+            for sid in row.get('shares',{}):
+                other=estate_person(int(sid))
+                if (other is not tx['owner'] and estate_live(other) and grown(other)
+                        and other.household_id not in tenants and not pack_reserved(other)):
+                    heir=other
+                    break
+        if not heir:
             heir=next((p for p in heirs if p.household is not src and p.household_id not in tenants
                        and not getattr(p.household,'is_dependent_household',False)
                        and p.household.home_zone_id not in row['units']),None)
@@ -91,5 +98,6 @@ def commit_block_estate(tx):
             dst.id,len(units),sum(t is not None for _,_,t,_,_ in units),debt)
         landlord_log(state,now,int(key),msg)
         tx.setdefault('assets',[]).append((heir.sim_id,'многоквартирный дом',int(key)))
+        guard_effect(inherit_shares,tx,key,row,heir)
         tx['notes'].append('дом #{} | {}'.format(key,msg))
         guard_effect(remember_story,heir.sim_id,'inherited',tx['owner'].sim_id,heir.sim_id,now)

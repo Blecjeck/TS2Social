@@ -86,6 +86,7 @@ def find_address(h,row,flats,now):
             if rent>limit:break
             if zid==row['old'] or owner is h or m.is_open or m.rent!=rent:continue
             if not rental_empty(zid) or m.owner_household_id!=owner.id:continue
+            if any(zid in r['units'] and h in share_homes(r).values() for r in unit_records()):continue
             beds=Lots.get_household_templates_and_bed_data(zid)
             if not beds or (Lots.get_household_weight(h,*beds) or 0)<=0:continue
             if h.home_zone_id or services.business_service().get_business_manager_for_zone(zid) is not m:return

@@ -31,6 +31,7 @@ src=src.replace('# DIRECT_CODE',open('direct.py',encoding='utf-8').read())
 src=src.replace('# PORTFOLIO_CODE',open('portfolio.py',encoding='utf-8').read())
 src=src.replace('# BLOCK_SALES_CODE',open('block_sales.py',encoding='utf-8').read())
 src=src.replace('# BLOCK_ESTATES_CODE',open('block_estates.py',encoding='utf-8').read())
+src=src.replace('# SHARES_CODE',open('shares.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 N=types.SimpleNamespace
 class Bills22:

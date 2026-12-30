@@ -31,9 +31,10 @@ def block_snapshot(row,seller,inherit=False):
         units.append((z,m,tenant,block_contract(m),m._funds))
     if inherit or any(t for _,_,t,_,_ in units):return tracker,units
 
-def block_buyer(state,people,now,price,note,seller,units):
+def block_buyer(state,people,now,price,note,seller,units,row):
     excluded={t.id for _,_,t,_,_ in units if t}
     excluded.add(seller.id)
+    excluded.update(h.id for h in share_homes(row).values())
     best=None
     for p in people:
         if not p or not grown(p) or not p.is_npc or not p.household:continue
@@ -68,10 +69,15 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
     if not all(callable(getattr(svc,k,None)) for k in ('_remove_tenant','_add_tenant','_apply_relationship_between_households')):return False
     before=seller.funds.money,buyer.funds.money
     if inherit and cash:return False
-    if not inherit and (before[0]+cash>seller.funds.MAX_FUNDS or before[1]-cash<5000):return False
+    payouts=[(seller,before[0],cash)]
+    if not inherit and row.get('shares'):
+        payouts=share_sale(row,buyer,cash)
+        if not payouts:return False
+    if not inherit and (any(v+a>h.funds.MAX_FUNDS for h,v,a in payouts) or before[1]-cash<5000):return False
     touched=[]
     try:
-        if cash and not property_payment(buyer,seller,cash):return False
+        for recipient,_,amount in payouts:
+            if amount and not property_payment(buyer,recipient,amount):raise RuntimeError('seller payment failed')
         for z,m,t,contract,funds in units:
             touched.append((z,m,t,funds))
             del src.business_managers[z]
@@ -83,7 +89,7 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
                 svc._add_tenant(buyer.id,t.id)
                 svc._apply_relationship_between_households(buyer.id,t.id,True)
         if not block_verify(dst,units,buyer.id):raise RuntimeError('lease transfer mismatch')
-        if (seller.funds.money,buyer.funds.money)!=(before[0]+cash,before[1]-cash):
+        if buyer.funds.money!=before[1]-cash or any(h.funds.money!=v+a for h,v,a in payouts):
             raise RuntimeError('sale balance mismatch')
     except Exception:
         def restore(z,m,t,funds):
@@ -103,7 +109,7 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
             except Exception as exc:
                 failed=True
                 error(exc)
-        for h,amount in ((seller,before[0]),(buyer,before[1])):
+        for h,amount in [(h,v) for h,v,_ in payouts]+[(buyer,before[1])]:
             try:market_balance(h,amount)
             except Exception as exc:
                 failed=True
@@ -115,7 +121,9 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
         raise
     # Keep the original finance object, including arrears, start date and next due date.
     row.update(owner=buyer.id,acquired=now)
-    if not inherit:row['lastSale']=now
+    if not inherit:
+        row['lastSale']=now
+        for field in ('shares','rentPending','shareDue','rentTurn','paymentTurn'):row.pop(field,None)
     for z,m,t,_,_ in units:
         entry=book.family.get('landlords',{}).get('units',{}).get(str(z))
         if entry and entry.get('owner')==seller.id:entry['owner']=buyer.id
@@ -155,7 +163,7 @@ def process_block_sales(now,people):
             value=sum(values)
             cash=value-debt
             if cash<0 or value<=0:continue
-            buyer=block_buyer(state,people,now,cash,note,seller,units)
+            buyer=block_buyer(state,people,now,cash,note,seller,units,row)
             if not buyer:continue
             if not block_transfer(state,row,src,units,seller,buyer,cash,now):continue
             row['price']=value

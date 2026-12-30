@@ -96,12 +96,13 @@ def property_candidates(zid,owner,amount,people):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     beds=Lots.get_household_templates_and_bed_data(zid)
     if not beds:return []
+    coowners={h.id for r in unit_records() if zid in r['units'] for h in share_homes(r).values()}
     seen=set()
     choices=[]
     for p in people:
         if not grown(p) or not p.household or p.household.home_zone_id or not estate_live(p):continue
         h=p.household
-        if h is owner or h.id in seen:continue
+        if h is owner or h.id in seen or h.id in coowners:continue
         if str(h.id) in book.family.get('landlords',{}).get('search',{}):continue
         seen.add(h.id)
         if h.funds.money<amount+1000 or getattr(h,'is_dependent_household',False):continue

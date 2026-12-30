@@ -217,6 +217,7 @@ def settle_estate(tx):
 
 def record_estate(tx):
     guard_effect(commit_block_estate,tx)
+    guard_effect(inherit_secondary_shares,tx)
     asset_commit(tx)
     guard_effect(inherit_titles,tx)
     owner,now=tx['owner'],tx['time']
