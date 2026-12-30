@@ -153,7 +153,7 @@ def vacant_home(h):
                 if weight>best[0]:best=weight,zid
     return best[1]
 
-def relocate(group,stay,amount,split,lease=None):
+def relocate(group,stay,amount,split,lease=None,validate=None):
     from sims.household_enums import HouseholdChangeOrigin
     from sims.funds import transfer_funds
     mgr=services.household_manager()
@@ -173,6 +173,7 @@ def relocate(group,stay,amount,split,lease=None):
             raise RuntimeError('funds transfer rejected')
         if (src.funds.money,dst.funds.money)!=(before[0]-amount,before[1]+amount):
             raise RuntimeError('balance mismatch')
+        if validate is not None:validate(dst)
         if lease is not None:lease(dst)
     except Exception:
         # Never undo membership after the game has assigned the new address.
