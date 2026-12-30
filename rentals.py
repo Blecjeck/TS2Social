@@ -30,7 +30,7 @@ def rental_offer(units,group):
         m=bs.get_business_manager_for_zone(zid)
         if m is not None:
             if zid not in units or m.business_type!=BusinessType.RENTAL_UNIT:return
-            if m.owner_household_id is not None or m.is_open:return
+            if m.owner_household_id or m.is_open:return
             if m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer:return
         if zid in units:
             try:cached=bs.get_cached_rental_unit_data(zid)
@@ -39,40 +39,29 @@ def rental_offer(units,group):
             desc=data.get_house_description_id(zid)
             if not desc:return
             rent=services.get_rent(desc)
-            if not rent or not 0<rent<4294967295:return
+            # MAX_UINT32 tells EP15 to calculate the first rent on zone load.
+            if not rent or not 0<rent<=4294967295:return
     prices=[furnished_price(i) for i in group]
     if any(v<0 or (i in units and not v) for i,v in zip(group,prices)):return
     return sum(prices)
 
-def rental_investor(people,price):
-    candidates=[]
-    for p in people:
-        if not grown(p) or not estate_live(p) or pack_reserved(p):continue
-        h=p.household
-        buying=book.family.get('homebuy',{})
-        if str(h.id) in book.family.get('mortgage',{}).get('loans',{}):continue
-        if not buying.get('paused') and str(h.id) in buying.get('plans',{}):continue
-        if not h.home_zone_id or h.funds.money<price+max(10000,price//4):continue
-        if getattr(h,'is_dependent_household',False) or services.get_plex_service().is_zone_a_plex(h.home_zone_id):continue
-        if home_busy(h) or not story_allow(None,p):continue
-        if str(h.id) in book.family.get('adoptPending',{}):continue
-        if any(h.id in j['homes'] for j in book.family.get('housing',{}).values()):continue
-        names=' '.join(label(t) for t in p.get_traits())
-        interest=any(k in names for k in ('materialistic','ambitious','businesssavvy','entrepreneur'))
-        if not interest and h.funds.money<2*price:continue
-        candidates.append((interest,h.funds.money,-p.sim_id,p))
-    if candidates:return max(candidates)[-1]
-
-def rental_purchase(h,units,group,price):
+def rental_purchase(h,units,group,price,note):
     from business.business_enums import BusinessType
     kind=BusinessType.RENTAL_UNIT
     bs=services.business_service()
     funds=h.funds
     before=funds.money
-    if before<price+max(10000,price//4) or price<=0 or rental_offer(units,group)!=price:return False
+    charge=note['down'] if note else price
+    if not 0<charge<=price or before-charge<5000 or rental_offer(units,group)!=price:return False
+    if not search_ready(h,True) or not mortgage_title(h,h.home_zone_id):return False
+    plex=services.get_plex_service()
+    if set(plex.get_plex_zones_in_group(units[0]))!=set(group):return False
     existing={z for z in units if bs.get_business_manager_for_zone(z) is not None}
+    data=services.get_persistence_service()
+    initial=[(z,data.get_house_description_id(z)) for z in units]
+    unset=[(z,d,4294967295) for z,d in initial if services.get_rent(d)==4294967295]
     try:
-        if not funds.try_remove(price,reason=funds.funds_transfer_loss_reason) or funds.money!=before-price:
+        if not funds.try_remove(charge,reason=funds.funds_transfer_loss_reason) or funds.money!=before-charge:
             raise RuntimeError('EP15 debit not confirmed')
         owned=bs.make_owner(h.id,kind,units[0])
         if set(owned)!=set(units):raise RuntimeError('EP15 incomplete ownership')
@@ -83,17 +72,20 @@ def rental_purchase(h,units,group,price):
             m.on_zone_load()
             if m.is_open or not m.rent or not 0<m.rent<4294967295:
                 raise RuntimeError('EP15 unit not ready')
-        if funds.money!=before-price:raise RuntimeError('EP15 purchase amount changed')
+        if funds.money!=before-charge:raise RuntimeError('EP15 purchase amount changed')
         return True
     except Exception:
         # Unwind only our own newly acquired units. Never remove a third party.
-        for zid in units:
-            m=bs.get_business_manager_for_zone(zid)
-            if m and m.owner_household_id==h.id and m.business_type==kind:
-                bs.remove_owner(zid,h.id,kind if zid in existing else BusinessType.INVALID)
-            if zid in existing and bs.get_business_manager_for_zone(zid) is None:
-                bs.add_unowned_business(kind,zid)
-        if funds.money<before:funds.add(before-funds.money,reason=funds.funds_transfer_gain_reason)
+        try:
+            for zid in units:
+                m=bs.get_business_manager_for_zone(zid)
+                if m and m.owner_household_id==h.id and m.business_type==kind:
+                    bs.remove_owner(zid,h.id,kind if zid in existing else BusinessType.INVALID)
+                if zid in existing and bs.get_business_manager_for_zone(zid) is None:
+                    bs.add_unowned_business(kind,zid)
+            if unset:services.set_initial_unit_rent_prices(units[0],unset)
+        finally:
+            if funds.money<before:funds.add(before-funds.money,reason=funds.funds_transfer_gain_reason)
         raise
 
 def rental_plan(units,owner,people):
@@ -150,6 +142,8 @@ def rental_fill(state,groups,people):
     if state.get('lastFilled') in keys:
         start=keys.index(state['lastFilled'])+1
         buildings=buildings[start:]+buildings[:start]
+    priority=state.pop('priority',None)
+    if priority:buildings.sort(key=lambda pair:pair[0]!=priority)
     for key,record in buildings:
         if record.get('layoutBlocked'):continue
         units=record['units']
@@ -161,7 +155,8 @@ def rental_fill(state,groups,people):
         adult=next((p for p in owner.sim_info_gen() if grown(p) and estate_live(p) and not pack_reserved(p)),None)
         if not adult or adult.is_instanced() or not story_allow(None,adult):continue
         plan,record['applicants']=rental_plan(units,owner,people)
-        settled=set()
+        settled={resident.id for z in units for resident in (mgr.get_by_home_zone_id(z),) if resident}
+        initial=len(settled)
         for zid,tenant in plan.items():
             m=bs.get_business_manager_for_zone(zid)
             if not m or m.business_type!=BusinessType.RENTAL_UNIT or m.owner_household_id!=owner.id:continue
@@ -169,11 +164,18 @@ def rental_fill(state,groups,people):
             if tenant.id in settled or tenant.home_zone_id or not unit_owner_ready(owner):continue
             if property_customer(zid,owner,int(m.rent)*7,tuple(tenant.sim_info_gen())) is not tenant:continue
             if not rental_empty(zid):continue
-            start_ep15_lease(tenant,zid,owner,m,record.get('detached') or record.get('remodeled'))
+            try:
+                start_ep15_lease(tenant,zid,owner,m,True)
+            except Exception as exc:
+                if tenant.home_zone_id:settled.add(tenant.id)
+                landlord_log(state,int(services.time_service().sim_now.absolute_minutes()),zid,
+                    'договор не подтверждён | семья #{} | {}'.format(tenant.id,type(exc).__name__))
+                error(exc)
+                continue
             state['lastLease']='семья #{} | {} #{} | {} §/день'.format(
                 tenant.id,'дом' if record.get('detached') else 'квартира',zid,m.rent)
             settled.add(tenant.id)
-        if settled:
+        if len(settled)>initial:
             state['lastFilled']=key
             return
 
@@ -194,21 +196,29 @@ def process_rentals(now,people):
         if now>=state['buy']:
             state['status']='нет свободного здания с известной ценой и ставками'
             houses=not state.get('noHouses')
-            first=houses and state.get('preferHouse',True)
+            first=houses and state.get('preferHouse',False)
             if first:buy_detached(state,now,people)
-            for units,group in groups:
+            for units,group in sorted(groups,key=lambda item:len(item[0])<2):
                 if now<state['buy']:break
                 if any(unit_reserved(zid) or str(zid) in state['buildings'] for zid in group):continue
                 if any(r.get('lot') and r['lot']==unit_lot(units[0]) for r in unit_records()):continue
                 price=rental_offer(units,group)
                 if not price:continue
-                buyer=rental_investor(people,price)
-                if not buyer:
+                key=str(units[0])
+                if state.get('houseRetry',{}).get(key,0)>now:continue
+                choice=portfolio_buyer(people,state,price,now,multi=True)
+                if not choice:
                     state['status']='нет подходящего покупателя'
                     continue
-                if rental_purchase(buyer.household,units,group,price):
-                    state['buildings'][str(units[0])]=dict(units=units,owner=buyer.household_id,price=price,lot=unit_lot(units[0]))
-                    state.update(preferHouse=True,buy=now+7*DAY,status='покупка подтверждена')
+                buyer,note=choice
+                record=dict(units=units,owner=buyer.id,price=price,lot=unit_lot(units[0]),
+                            acquired=now,apartments=True)
+                if note:record['finance']=note
+                if rental_purchase(buyer,units,group,price,note):
+                    state['buildings'][key]=record
+                    state.update(preferHouse=True,buy=now+7*DAY,status='покупка подтверждена',priority=key)
+                    landlord_log(state,now,units[0],'семья #{} | квартир {} | цена {} § | взнос {} §'.format(
+                        buyer.id,len(units),price,note['down'] if note else price))
                     break
             if now>=state['buy'] and houses and not first:
                 buy_detached(state,now,people)
@@ -236,6 +246,8 @@ def report_rentals(out,mode):
         for zid in row['units']:
             m=services.business_service().get_business_manager_for_zone(zid)
             if m and m.owner_household_id==row['owner']:
+                tenant=services.household_manager().get_by_home_zone_id(zid)
                 lease='сдано | срок {} дн.'.format(m.signed_lease_length) if m.is_open else 'свободно'
+                if tenant:lease+=' | жильцы #{}'.format(tenant.id)
                 out('Семья #{} | {} {} § | #{} | {} §/день | {}'.format(
                     row['owner'],'дом' if row.get('detached') else 'здание',row['price'],zid,m.rent,lease))

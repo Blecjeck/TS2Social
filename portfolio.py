@@ -34,7 +34,7 @@ def portfolio_terms(h,state,price,now):
     return len(owned),dict(down=down,total=total,paid=0,weekly=payment,start=now,
                            last=now,next=now+7*DAY,status='по графику')
 
-def portfolio_buyer(people,state,price,now):
+def portfolio_buyer(people,state,price,now,multi=False):
     best=None
     checked=set()
     for p in people:
@@ -49,7 +49,8 @@ def portfolio_buyer(people,state,price,now):
         count,note=terms
         traits=' '.join(label(t) for member in h.sim_info_gen() if grown(member) for t in member.get_traits())
         interest=any(k in traits for k in ('materialistic','ambitious','businesssavvy','entrepreneur'))
-        if not count and not interest and h.funds.money<price//2+5000:continue
+        if not multi and not count and not interest and h.funds.money<price//2+5000:continue
+        if multi and note and state.get('noBlockCredit'):continue
         rank=(interest or count>0,h.funds.money,-h.id)
         if not best or rank>best[0]:best=rank,h,note
     if best:return best[1:]
@@ -90,6 +91,9 @@ def portfolio_step(state,key,r,now,active):
     note['status']='просрочка {} §, {} дн.'.format(due,late)
     if late<21 or book.family.get('mortgage',{}).get('noLoss'):return
     # Never terminate a tenant's contract for the owner's debt.
+    if r.get('apartments') and not r.get('detached'):
+        block_repossess(state,key,r,h,adult,managers,now)
+        return
     if not r.get('detached') or len(managers)!=1 or not detached_ready(r) or not h.home_zone_id:return
     m=managers[0]
     z=r['units'][0]
@@ -102,6 +106,39 @@ def portfolio_step(state,key,r,now,active):
         del state['buildings'][key]
         state.setdefault('houseRetry',{})[key]=now+7*DAY
         landlord_log(state,now,z,'семья #{} | пустующий дом изъят за просрочку'.format(h.id))
+
+def block_repossess(state,key,r,h,adult,managers,now):
+    from business.business_enums import BusinessType
+    units=r['units']
+    if not h.home_zone_id or not story_allow('out',adult) or not search_ready(h,True):return
+    if not any(u==units and all(rental_empty(z) for z in g) for u,g in rental_groups()):return
+    kind=BusinessType.RENTAL_UNIT
+    bs=services.business_service()
+    for z,m in zip(units,managers):
+        if (m.business_type!=kind or m.business_zone_id!=z or m.owner_household_id!=h.id
+                or m.is_open or m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer):return
+    try:
+        for z in units:
+            bs.remove_owner(z,h.id,kind)
+            m=bs.get_business_manager_for_zone(z)
+            if m and m.owner_household_id:raise RuntimeError('building release rejected')
+    except Exception:
+        # Reattach only units still vacant and unowned after a partial release.
+        try:
+            missing=[]
+            for z in units:
+                m=bs.get_business_manager_for_zone(z)
+                if (m is None or not m.owner_household_id) and rental_empty(z):missing.append((z,m))
+            if missing:unit_attach(h.id,missing)
+            if any(bs.get_business_manager_for_zone(z).owner_household_id!=h.id for z in units):
+                raise RuntimeError('building ownership mismatch')
+        except Exception:
+            r['layoutBlocked']=True
+            state['failure']='не подтверждено восстановление здания #{}'.format(key)
+        raise
+    del state['buildings'][key]
+    state.setdefault('houseRetry',{})[key]=now+7*DAY
+    landlord_log(state,now,int(key),'пустующее здание изъято целиком | квартир {}'.format(len(units)))
 
 def process_portfolio(now):
     if book.session is not services.sim_info_manager() or book.status not in ('new','loaded','saved'):return
@@ -121,12 +158,17 @@ def report_portfolio(out,mode):
     now=clock()
     if book.status not in ('new','loaded','saved'):return out('Журнал недоступен')
     state=book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))
+    if mode in ('blockson','blocksoff'):
+        state['noBlockCredit']=mode=='blocksoff'
+        book.family['stamp']=now
     if mode in ('on','off','crediton','creditoff'):
         if mode in ('on','off'):state['singleOnly']=mode=='off'
         else:state['noFinance']=mode=='creditoff'
         book.family['stamp']=now
     out('Несколько домов {} | новые кредиты {}'.format('OFF' if state.get('singleOnly') else 'ON',
         'OFF' if state.get('noFinance') or book.family.get('mortgage',{}).get('paused') else 'ON'))
+    out('Ипотека зданий '+('OFF' if state.get('noBlockCredit') or state.get('noFinance')
+        or book.family.get('mortgage',{}).get('paused') else 'ON'))
     groups={}
     for key,r in state['buildings'].items():groups.setdefault(r['owner'],[]).append((key,r))
     for owner,rows in sorted(groups.items(),key=lambda pair:-len(pair[1]))[:8]:
@@ -134,6 +176,10 @@ def report_portfolio(out,mode):
         out('Семья #{} | зданий {} | долг {} § | {} §/нед.'.format(owner,len(rows),
             sum(n['total']-n['paid'] for n in notes),sum(n['weekly'] for n in notes)))
         for key,r in rows:
+            if len(r['units'])>1:
+                mgr=services.household_manager()
+                tenants={t.id for z in r['units'] for t in (mgr.get_by_home_zone_id(z),) if t and t.id!=owner}
+                out('Здание #{} | квартир {} | семей {}'.format(key,len(r['units']),len(tenants)))
             n=r.get('finance')
             if n:out('Дом #{} | осталось {} § | {} §/нед. | {}'.format(key,n['total']-n['paid'],n['weekly'],n['status']))
     for day,zid,msg in reversed(state.get('actions',[])[-5:]):
