@@ -92,6 +92,7 @@ def process_resale(now,people):
     stories=services.get_story_progression_service()
     if not stories or not stories.story_progression_enabled:return
     buyers=list(market_buyers(now))
+    if daily:buyers.extend(unhoused_buyers(people,now))
     if not daily and not buyers:return
     if daily:state['next']=now+DAY
     book.family['stamp']=now

@@ -47,12 +47,14 @@ def market_negotiate(seller,listing,buyers,beds,minimum,now):
             row=book.family.get('landlords',{}).get('guests',{}).get(str(buyer.id))
             if not row or budget['old']!=[buyer.home_zone_id,sorted(row['ids'])]:continue
             if budget['amount']>min(row['saved'],buyer.funds.money-row['reserve']):continue
+        elif budget.get('unhoused'):
+            if buyer.home_zone_id or buyer.funds.money<budget['saved']+5000:continue
         elif buyer.home_zone_id!=budget['old'] or not m.is_open or not m.is_grace_period:continue
         if buyer.funds.money<budget['saved']+budget['reserve']:continue
         # Maximum principal under the down-payment and weekly payment limits.
         cap=budget['saved']
         if not book.family.get('mortgage',{}).get('paused'):
-            weekly=max(0 if guest else 7*int(m.rent),budget['reserve']//3)
+            weekly=max(0 if m is None else 7*int(m.rent),budget['reserve']//3)
             cap+=min(4*cap,weekly*16*10//11)
         cap=min(cap,value*(102 if size==beds else 98)//100)
         if cap<=0:continue
@@ -67,7 +69,9 @@ def market_negotiate(seller,listing,buyers,beds,minimum,now):
         loan=mortgage_offer(None if guest else buyer,m,final,budget,listing['zone'],now)
         if final>budget['saved'] and not loan:continue
         rank=(final,loan is None,-buyer.id)
-        if best is None or rank>best[0]:best=(rank,buyer,m,owner,budget,loan,first,counter)
+        if best is not None and rank<=best[0]:continue
+        if budget.get('unhoused') and not unhoused_ready(buyer,listing['zone'],final,loan,now):continue
+        best=(rank,buyer,m,owner,budget,loan,first,counter)
     return best
 
 def market_balance(h,target):
@@ -91,7 +95,7 @@ def market_close(seller,listing,bid,offer,debt,state,now,link=None):
             own_bid=(rank,dst,None,None,personal,loan,first,counter)
             return market_close(seller,listing,own_bid,offer,debt,state,now,link)
         return guest_purchase(buyer,budget,target,price,loan,now,close,seller)
-    split='fromHost' in budget
+    no_lease='fromHost' in budget or budget.get('unhoused')
     charge=loan['down'] if loan else price
     old=listing['zone']
     rental=budget['old']
@@ -110,7 +114,8 @@ def market_close(seller,listing,bid,offer,debt,state,now,link=None):
     if not 3000<=net<=seller.funds.MAX_FUNDS or cash-charge<budget['reserve']:return False
     if not mortgage_title(seller,old) or furnished_price(old)!=listing['value']:return False
     if unit_reserved(zid) or detached_offer(zid)!=(cost,desc):return False
-    if split:
+    if budget.get('unhoused') and not unhoused_ready(buyer,target,price,loan,now):return False
+    if no_lease:
         if buyer.home_zone_id or not search_ready(buyer):return False
     elif (buyer.home_zone_id!=rental or mgr.get_by_home_zone_id(rental) is not buyer
         or services.business_service().get_business_manager_for_zone(rental) is not m
@@ -126,7 +131,7 @@ def market_close(seller,listing,bid,offer,debt,state,now,link=None):
             middle['h'].move_into_zone(old)
             if not mortgage_title(middle['h'],old) or middle['h'].funds.money!=plan[0]:
                 raise RuntimeError('owner purchase')
-        if not split:
+        if not no_lease:
             svc.evict_tenant(buyer.id,lease_break=True)
             if buyer.home_zone_id or m.is_open or mgr.get_by_home_zone_id(rental):raise RuntimeError('lease')
         if not rental_empty(target):raise RuntimeError('title changed')
@@ -146,7 +151,7 @@ def market_close(seller,listing,bid,offer,debt,state,now,link=None):
                     if not mortgage_title(seller,old):raise RuntimeError('seller title')
                 for p in seller.sim_info_gen():p.inject_into_inactive_zone(old)
             def restore_buyer():
-                if split:return
+                if no_lease:return
                 if not buyer.home_zone_id and rental_empty(rental):
                     start_ep15_lease(buyer,rental,owner,m,True)
                 if buyer.home_zone_id!=rental or not m.is_open:raise RuntimeError('tenant title')
@@ -158,13 +163,16 @@ def market_close(seller,listing,bid,offer,debt,state,now,link=None):
                 except Exception as failure:
                     state['failure']='не удалось полностью отменить сделку #{}'.format(old)
                     error(failure)
-            if not split and not buyer.home_zone_id:queue_evicted(buyer,rental,now)
+            if not no_lease and not buyer.home_zone_id:queue_evicted(buyer,rental,now)
             raise
         state['failure']='адрес изменён, требуется проверка сделки #{}'.format(old)
         error(exc)
     if loan:mortgage_open(buyer,loan,now)
-    book.family.get('homebuy',{}).get('plans',{}).pop(str(buyer.id),None)
-    state.setdefault('cooldown',{})[str(buyer.id)]=now+28*DAY
+    if budget.get('unhoused'):
+        unhoused_finish(buyer,target,price,loan,now,'у собственника')
+    else:
+        book.family.get('homebuy',{}).get('plans',{}).pop(str(buyer.id),None)
+        state.setdefault('cooldown',{})[str(buyer.id)]=now+28*DAY
     previous=book.family.get('landlords',{}).get('units',{}).get(str(rental))
     if previous is not None:previous['hold']=now+DAY
     source=middle if link else listing

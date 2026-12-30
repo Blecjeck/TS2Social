@@ -111,6 +111,117 @@ def homebuy_tenant(h,m,now,state,offers):
             landlord_log(state,now,zid,'семья #{} купила дом за {} § | прежнее жильё #{}'.format(key,price,old))
         return
 
+# Households without a lease can take title directly without eviction.
+def unhoused_budget(h,now):
+    if not h or h.home_zone_id or not estate_home(h) or h.funds.money<=5000:return
+    key=str(h.id)
+    if key in book.family.get('mortgage',{}).get('loans',{}):return
+    if key in book.family.get('landlords',{}).get('guests',{}):return
+    if awaiting_home_auction(key,now) or not search_ready(h):return
+    members=list(h.sim_info_gen())
+    if not any(grown(p) and estate_live(p) and story_allow('in',p) for p in members):return
+    if buyout_late(h,now):return
+    weekly=buyout_weekly(h)
+    for row in unit_records():
+        if not row.get('finance') or h not in share_homes(row).values():continue
+        if portfolio_due(row['finance'],now):return
+        weekly+=share_weekly(row,h)
+    saved=h.funds.money-5000-2*weekly
+    if saved>0:
+        return dict(unhoused=True,old=0,reserve=5000,saved=saved,size=sum(p.is_human for p in members))
+
+def unhoused_buyers(people,now):
+    seen=set()
+    for p in people:
+        if not p or not p.household or p.household_id in seen:continue
+        h=p.household
+        seen.add(h.id)
+        if h.home_zone_id:continue
+        try:
+            budget=unhoused_budget(h,now)
+            if budget:yield h,None,None,budget,budget['size']
+        except Exception as exc:error(exc)
+
+def unhoused_ready(h,zid,price,loan,now):
+    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    budget=unhoused_budget(h,now)
+    if not budget or unit_reserved(zid):return False
+    beds=Lots.get_household_templates_and_bed_data(zid)
+    if not beds or not beds[0] or beds[0]<budget['size'] or (Lots.get_household_weight(h,*beds) or 0)<=0:return False
+    if loan:return loan==mortgage_offer(h,None,price,budget,zid,now)
+    return price<=budget['saved']
+
+def unhoused_finish(h,zid,price,loan,now,source):
+    key=str(h.id)
+    landlords=book.family.get('landlords',{})
+    queued=landlords.get('search',{}).pop(key,None)
+    state=book.family.setdefault('homebuy',{})
+    state.get('plans',{}).pop(key,None)
+    book.family.setdefault('resale',{}).setdefault('cooldown',{})[key]=now+28*DAY
+    for p in h.sim_info_gen():guard_effect(p.inject_into_inactive_zone,zid)
+    msg='семья #{} без адреса | {} | {} § | {}'.format(key,source,price,
+        'взнос {} §, ипотека {} §/нед.'.format(loan['down'],loan['weekly']) if loan else 'без кредита')
+    landlord_log(state,now,zid,msg)
+    if queued is not None:landlord_log(landlords,now,zid,msg)
+
+def unhoused_vacant(h,budget,offers,now):
+    if not offers:
+        buildings=book.family.get('ep15',{}).get('buildings',{})
+        offers.append(sorted(detached_candidates(dict(buildings=buildings))))
+    for price,zid,desc in offers[0]:
+        if price>budget['saved']*5:break
+        loan=mortgage_offer(h,None,price,budget,zid,now)
+        if price>budget['saved'] and not loan:break
+        if not unhoused_ready(h,zid,price,loan,now) or detached_offer(zid)!=(price,desc):continue
+        before=h.funds.money
+        target=before-(loan['down'] if loan else price)
+        state=book.family.setdefault('resale',{})
+        try:
+            market_balance(h,target)
+            if not rental_empty(zid):raise RuntimeError('vacancy changed')
+            h.move_into_zone(zid)
+            if not mortgage_title(h,zid) or h.funds.money!=target:raise RuntimeError('unconfirmed home purchase')
+        except Exception as exc:
+            if h.home_zone_id!=zid:
+                try:market_balance(h,before)
+                except Exception:
+                    state['failure']='не подтверждён возврат денег семье #{}'.format(h.id)
+                    raise
+                raise
+            state['failure']='проверьте адрес и оплату дома #{}'.format(zid)
+            error(exc)
+        if loan:mortgage_open(h,loan,now)
+        unhoused_finish(h,zid,price,loan,now,'свободный дом')
+        return True
+
+def process_unhoused(now,people):
+    if not rehousing_enabled() or rental_service() is None:return
+    stories=services.get_story_progression_service()
+    if not stories or not stories.story_progression_enabled:return
+    state=book.family.setdefault('homebuy',{})
+    if state.get('paused') or book.family.get('resale',{}).get('failure'):return
+    queue=book.family.get('landlords',{}).get('search',{})
+    offers=[]
+    # Give evicted families a chance before their scheduled rental search.
+    for key,row in sorted(queue.items(),key=lambda pair:pair[1]['since']):
+        if now<row['next']:continue
+        try:
+            h=services.household_manager().get(int(key))
+            budget=unhoused_budget(h,now)
+            if budget:unhoused_vacant(h,budget,offers,now)
+        except Exception as exc:error(exc)
+        if book.family.get('resale',{}).get('failure'):return
+    if now<state.get('nextUnhoused',0):return
+    state['nextUnhoused']=now+DAY
+    book.family['stamp']=now
+    # Pace automatic settlement of townies so one tick cannot fill a whole world.
+    for h,_,_,budget,_ in unhoused_buyers(people,now):
+        if str(h.id) in queue:continue
+        try:
+            if unhoused_vacant(h,budget,offers,now):break
+        except Exception as exc:error(exc)
+        if book.family.get('resale',{}).get('failure'):return
+
 def process_homebuy(now):
     if not rehousing_enabled() or rental_service() is None:return
     stories=services.get_story_progression_service()
