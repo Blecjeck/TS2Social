@@ -1,6 +1,8 @@
 # Each rental loan lives on its building. The primary mortgage stays separate.
 def portfolio_due(note,now):
     weeks=max(0,(now-note['start'])//(7*DAY))
+    if note.get('schedule'):
+        return max(0,sum(note['schedule'][:weeks])-note['paid'])
     return max(0,min(note['total'],weeks*note['weekly'])-note['paid'])
 
 def portfolio_terms(h,state,price,now,assume=None):

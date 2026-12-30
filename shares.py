@@ -54,6 +54,7 @@ def inherit_shares(tx,key,row,primary=None):
             for sid,part in share_split(amount,{i:1 for i in ids}).items():
                 ledger[sid]=ledger.get(sid,0)+part
     row['shares']=weights
+    row['heirs']=list(dict.fromkeys(list(row.get('heirs',()))+ids))
     row.pop('stakeOffer',None)
     row['stakeAfter']=tx['time']+7*DAY
     for sid in ids:
@@ -173,6 +174,13 @@ def report_shares(out,mode=''):
     if mode in ('crediton','creditoff'):
         state['noBuyouts']=mode=='creditoff'
         book.family['stamp']=now
+    if mode in ('earlyon','earlyoff','losson','lossoff'):
+        if mode in ('earlyon','earlyoff'):state['noBuyoutEarly']=mode=='earlyoff'
+        else:state['noBuyoutLoss']=mode=='lossoff'
+        book.family['stamp']=now
+    out('Досрочный выкуп {} | взыскание {}'.format(
+        'OFF' if state.get('noBuyoutEarly') or book.family.get('resale',{}).get('noEarly') else 'ON',
+        'OFF' if state.get('noBuyoutLoss') or book.family.get('mortgage',{}).get('noLoss') else 'ON'))
     out('Новые кредиты на выкуп '+('OFF' if state.get('noBuyouts') or state.get('noFinance')
         or book.family.get('mortgage',{}).get('paused') else 'ON'))
     if mode in ('on','off'):
@@ -205,6 +213,9 @@ def report_shares(out,mode=''):
                 payment=share_split(note['weekly'],note['borrowers'],note['turn'])[sid]
                 out('Выкуп | остаток по кредиту {} § | личный взнос {} §/нед. | просрочка {} §'.format(
                     note['total']-note['paid'],payment,note['owed'].get(sid,0)))
+                pledge=note.get('pledge')
+                out('Залог {} | {}'.format('{}/{}'.format(*pledge) if pledge else 'не записан в 0.40',
+                    note.get('saleStatus','по графику' if not any(note['owed'].values()) else 'ожидание платежа')))
     if not found:out('Совместных домов пока нет')
     for day,zid,msg in reversed(state.get('stakeLog',[])[-5:]):
         out('День {} | дом #{} | {}'.format(day,zid,msg))

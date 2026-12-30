@@ -55,13 +55,15 @@ def stake_buyer(row,sid,homes,cash,now,people,external,divisor,arrears):
         if not best or rank>best[0]:best=rank,bid,h,merged,credit,divisor,arrears
     return best
 
-def stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now):
+def stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now,foreclosure=None):
     _,bid,buyer,merged,credit,divisor,arrears=offer
     seller=homes[sid]
     registered=services.household_manager().get(row['owner'])
     tracker,units=snapshot
     cash=gross-debt
-    if cash<=0 or seller.funds.money+cash>seller.funds.MAX_FUNDS:return False
+    payoff=foreclosure['total']-foreclosure['paid'] if foreclosure else 0
+    proceeds=cash-payoff
+    if cash<=0 or proceeds<0 or seller.funds.money+proceeds>seller.funds.MAX_FUNDS:return False
     if not block_verify(tracker,units,registered.id):return False
     if not block_party(registered) or not block_party(seller) or not block_party(buyer):return False
     before=seller.funds.money,buyer.funds.money
@@ -71,12 +73,16 @@ def stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now):
     if not overdue[sid]:del overdue[sid]
     old_weight=row['shares'][sid]
     total=sum(row['shares'].values())*divisor
+    if foreclosure:old_weight,total=foreclosure['pledge']
+    if credit:
+        credit['pledge']=[old_weight,total]
+        credit['priority']=list(dict.fromkeys(list(row.get('heirs',()))+list(row['shares'])))
     # If the registered family exits entirely, move the live leases to the buyer.
     transfer=registered is not buyer and not any(estate_person(int(i)).household is registered for i in merged)
     try:
-        if credit:
-            market_balance(buyer,before[1]-credit['down'])
-            market_balance(seller,before[0]+cash)
+        if credit or foreclosure:
+            market_balance(buyer,before[1]-(credit['down'] if credit else cash))
+            market_balance(seller,before[0]+proceeds)
         elif not property_payment(buyer,seller,cash):return False
         if transfer and not block_transfer(state,row,tracker,units,registered,buyer,0,now,inherit=True):
             raise RuntimeError('manager transfer rejected')
@@ -87,11 +93,13 @@ def stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now):
                 state['failure']='не подтверждён возврат денег за долю #{}'.format(key)
                 error(exc)
         raise
+    if foreclosure:row['buyouts'].remove(foreclosure)
     if credit:row.setdefault('buyouts',[]).append(credit)
     row.update(shares=merged,shareDue=overdue,lastStake=now,stakeAfter=now+14*DAY)
     row.pop('stakeOffer',None)
     msg='{} → {} | доля {}/{} | цена {} § | долг {} § | выплата {} §'.format(
-        display_name(estate_person(int(sid))),display_name(estate_person(int(bid))),old_weight,total,gross,debt,cash)
+        display_name(estate_person(int(sid))),display_name(estate_person(int(bid))),old_weight,total,gross,debt,proceeds)
+    if foreclosure:msg='Взыскание | '+msg+' | погашено {} §'.format(payoff)
     if credit:msg+=' | взнос {} § | кредит {} §'.format(credit['down'],credit['total'])
     landlord_log(state,now,int(key),msg)
     log=state.setdefault('stakeLog',[])
