@@ -52,6 +52,7 @@ def review_shared(now):
             h=services.household_manager().get(int(key))
             if not h or guest_family(h)!=row['family'] or (h.home_zone_id and h.home_zone_id!=row['zone']):
                 del contracts[key]
+                withdraw_shared_bids(key)
                 book.family['stamp']=now
                 landlord_log(book.family['landlords'],now,row['zone'],'состав или адрес изменился, раздел отменён')
                 continue
@@ -66,6 +67,7 @@ def review_shared(now):
             # Do not let relocate allocate a free house after an eviction.
             relocate(group,None,right,True,lease=lambda dst:None)
             del contracts[key]
+            withdraw_shared_bids(key)
             queue_evicted(h,row['zone'],now)
             queue_evicted(adult.household,row['zone'],now)
             landlord_log(book.family['landlords'],now,row['zone'],'после выезда разъехались | остатки {} и {} §'.format(left,right))
@@ -174,12 +176,14 @@ def shared_lease_valid(h,row):
                 and not m.due_rent and not m.overdue_rent and not m.paid_rent_awaiting_transfer
                 and rental_service().get_property_owner_household_id(zid)==m.owner_household_id)
 
-def shared_exit_plans(h,now):
+def shared_exit_plans(h,now,auction_zone=None):
     if not h or not rehousing_enabled() or rental_service() is None:return
     key=str(h.id)
     row=shared_contracts().get(key)
     if not row or now<max(row['since']+7*DAY,row.get('retryMove',0)) or row.get('blocked'):return
     if book.family['landlords'].get('noExit') or not search_ready(h,allow_shared=True):return
+    leader=shared_leader(key,now)
+    if leader and leader[0]!=auction_zone:return
     if guest_family(h)!=row['family'] or not shared_lease_valid(h,row):return
     if any(r.get('layoutBlocked') and row['zone'] in r['units'] for r in unit_records()):return
     if key in book.family.get('mortgage',{}).get('loans',{}) or any(buyout_notes(h)):return
@@ -203,10 +207,11 @@ def shared_exit_plans(h,now):
                    guests=group,amount=cash[i],saved=max(0,cash[i]-5000),reserve=5000,
                    remaining=cash[1-i],name=row['names'][i])
 
-def shared_move(h,plan,zid,price,loan,now,close,renting=False):
+def shared_move(h,plan,zid,price,loan,now,close,renting=False,auction=False):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     key=str(h.id)
-    current=next((p for p in shared_exit_plans(h,now) if p['old']==plan['old']),None)
+    choices=shared_exit_plans(h,now,auction_zone=zid if auction else None)
+    current=next((p for p in choices if p['old']==plan['old']),None)
     if not current or current['amount']!=plan['amount']:return False
     row=shared_contracts()[key]
     group=current['guests']
@@ -247,19 +252,21 @@ def shared_move(h,plan,zid,price,loan,now,close,renting=False):
         error(exc)
     dst=group[0].household
     shared_contracts().pop(key,None)
+    withdraw_shared_bids(key)
     book.family['stamp']=now
-    for p in group:guard_effect(p.inject_into_inactive_zone,zid)
+    if not auction:
+        for p in group:guard_effect(p.inject_into_inactive_zone,zid)
     if renting:
         detail='аренда {} §/день'.format(price)
     else:
         book.family.setdefault('resale',{}).setdefault('cooldown',{})[str(dst.id)]=now+28*DAY
-        detail='дом {} § | {}'.format(price,'ипотека {} §/нед.'.format(loan['weekly']) if loan else 'без кредита')
+        detail=('аукцион | ' if auction else '')+'дом {} § | {}'.format(price,'ипотека {} §/нед.'.format(loan['weekly']) if loan else 'без кредита')
     msg='{} от соседей #{} | семья #{} | {} | осталось соседям {} §'.format(
         current['name'],key,dst.id,detail,current['remaining'])
     state=book.family['landlords']
     landlord_log(state,now,zid,msg)
     state['lastExit']=msg
-    if not renting:landlord_log(book.family.setdefault('homebuy',{}),now,zid,msg)
+    if not renting and not auction:landlord_log(book.family.setdefault('homebuy',{}),now,zid,msg)
     return True
 
 def process_shared_exits(now):
@@ -272,6 +279,7 @@ def process_shared_exits(now):
     offers=[]
     for key,row in list(shared_contracts().items()):
         if now<max(row.get('exitNext',row['since']+7*DAY),row.get('retryMove',0)):continue
+        if shared_leader(key,now):continue
         row['exitNext']=now+DAY
         book.family['stamp']=now
         try:
@@ -314,6 +322,8 @@ def report_shared(out,mode):
         book.family['stamp']=now
     if mode in ('moveon','moveoff'):
         state['noExit']=mode=='moveoff'
+        if state['noExit']:
+            for key in shared_contracts():withdraw_shared_bids(key)
         book.family['stamp']=now
     out('Самостоятельный выезд '+('OFF' if state.get('noExit') else 'ON'))
     if state.get('lastExit'):out(state['lastExit'])
@@ -327,4 +337,9 @@ def report_shared(out,mode):
         rate=int(m.rent) if m and m.is_open and m.rent else row['rent']
         out('#{} | {} и {} | по {} §/нед. | уплачено {} и {} § | остатки {} и {} §'.format(
             row['zone'],row['names'][0],row['names'][1],rate*7/2,row['paid'][0],row['paid'][1],x,y))
-        out(row.get('status','первая неделя совместной аренды'))
+        leader=shared_leader(key,now)
+        if leader:
+            zone,amount,sid=leader
+            name=row['names'][int(sid in row['second'])]
+            out('{} лидирует | дом #{} | ставка {} §'.format(name,zone,amount))
+        else:out(row.get('status','первая неделя совместной аренды'))

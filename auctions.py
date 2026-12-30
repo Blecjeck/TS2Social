@@ -2,6 +2,31 @@
 def auction_log(now,zid,text):
     landlord_log(book.family.setdefault('auctions',{}),now,zid,text)
 
+# Both original families share an EA household ID. Bind each offer to its
+# original occupants, not to the combined wallet or the current spokesperson.
+def shared_bid_key(hid,budget):
+    return 'shared:{}:{}'.format(hid,min(budget['old'][1]))
+
+def withdraw_shared_bids(hid):
+    prefix='shared:{}:'.format(hid)
+    for note in book.family.get('mortgage',{}).get('loans',{}).values():
+        lot=note.get('auction')
+        if not lot:continue
+        for key in list(lot.get('moves',{})):
+            if key.startswith(prefix):
+                lot['bids'].pop(key,None)
+                lot['moves'].pop(key,None)
+
+def shared_leader(hid,now):
+    if book.family.get('homebuy',{}).get('paused') or book.family.get('auctions',{}).get('paused'):return
+    prefix='shared:{}:'.format(hid)
+    for note in book.family.get('mortgage',{}).get('loans',{}).values():
+        lot=note.get('auction')
+        if not lot or not lot['bids'] or now>lot['end']+DAY:continue
+        bids=lot['bids']
+        key=max(bids,key=lambda k:bids[k][0])
+        if key.startswith(prefix):return lot['zone'],bids[key][0],bids[key][1]
+
 def auction_round(note,now,zid,title,value,candidates,terms,residents=None):
     resale=book.family.get('resale',{})
     if (book.family.get('auctions',{}).get('paused') or resale.get('paused')
@@ -26,11 +51,12 @@ def auction_round(note,now,zid,title,value,candidates,terms,residents=None):
     for p in candidates:
         if not p or not p.household:continue
         key=str(p.household_id)
+        plan=residents.get(p.sim_id) if residents is not None else None
+        if plan and plan[2].get('neighbor'):key=shared_bid_key(p.household_id,plan[2])
         if key in eligible:continue
         if key in bids and bids[key][1]!=p.sim_id:continue
         if residents is not None and key in bids:
             old=lot.get('moves',{}).get(key)
-            plan=residents.get(p.sim_id)
             if old!=(plan[2]['old'] if plan else None):continue
         eligible[key]=p
     if now>=lot['end']:
@@ -57,7 +83,9 @@ def auction_round(note,now,zid,title,value,candidates,terms,residents=None):
             if p.sim_id in residents:moves[key]=residents[p.sim_id][2]['old']
             else:moves.pop(key,None)
         highest=key
-    if highest:auction_log(now,zid,'лидер #{} | {} § | семей {}'.format(highest,bids[highest][0],len(bids)))
+    if highest:
+        leader='соседи, сим #{}'.format(bids[highest][1]) if highest.startswith('shared:') else 'семья #'+highest
+        auction_log(now,zid,'лидер {} | {} § | семей {}'.format(leader,bids[highest][0],len(bids)))
 
 def auction_sold(now,zid,p,price,credit):
     auction_log(now,zid,'победитель #{} | {} § | {}'.format(p.household_id,price,
@@ -199,6 +227,12 @@ def auction_residents(now,people,seller,zone,closing):
     loans=book.family.get('mortgage',{}).get('loans',{})
     landlords=book.family.get('landlords',{})
     guests=landlords.get('guests',{})
+    for key in list(shared_contracts()):
+        tenant=services.household_manager().get(int(key))
+        if not tenant or tenant is seller:continue
+        for budget in shared_exit_plans(tenant,now,auction_zone=zone):
+            if not budget['saved'] or sum(s.is_human for s in budget['guests'])>beds[0]:continue
+            yield budget['guests'][0],(None,None,budget)
     if not landlords.get('stay'):
         for key,row in list(guests.items()):
             host=services.household_manager().get(int(key))
@@ -234,6 +268,18 @@ def resident_terms(h,plan,price,zone,now):
 
 def resident_close(seller,note,buyer,plan,price,loan,now):
     m,owner,budget=plan
+    if budget.get('neighbor'):
+        zone=note['zone']
+        key=shared_bid_key(buyer.id,budget)
+        def settle(dst):
+            personal=dict(old=0,reserve=budget['reserve'],fromShared=buyer.id)
+            return resident_close(seller,note,dst,(None,None,personal),price,loan,now)
+        if shared_move(buyer,budget,zone,price,loan,now,settle,auction=True):return True
+        lot=note['auction']
+        lot['bids'].pop(key,None)
+        lot.get('moves',{}).pop(key,None)
+        auction_log(now,zone,'выезд от соседей отменён | ставка снята')
+        return False
     if 'guests' in budget:return guest_auction_close(seller,note,buyer,budget,price,loan,now)
     old=budget['old']
     zid=note['zone']
@@ -295,6 +341,7 @@ def resident_close(seller,note,buyer,plan,price,loan,now):
     for s in seller.sim_info_gen():guard_effect(s.inject_into_inactive_zone,0)
     for s in buyer.sim_info_gen():guard_effect(s.inject_into_inactive_zone,zid)
     origin='из аренды' if old else 'без прежнего адреса'
+    if 'fromShared' in budget:origin='от соседей #{}'.format(budget['fromShared'])
     if 'fromHost' in budget:origin='от родных #{}'.format(budget['fromHost'])
     msg='семья #{} переехала в свой дом | {} | {} §'.format(key,origin,price)
     auction_log(now,zid,msg)
@@ -334,14 +381,22 @@ def auction_home(h,note,adult,now,people):
     desc=services.get_persistence_service().get_house_description_id(zid)
     if str(zid) in book.family.get('ep15',{}).get('buildings',{}):return False
     if not desc or value<=0 or services.get_plex_service().get_plex_zones_in_group(zid):return False
-    win=building_bids(now,people,note,h,zid,value,'дом',set(),False,residential=True)
-    if not win:return False
-    price,p,(choice,credit)=win
-    buyer=p.household
-    if isinstance(choice,tuple):
-        if not resident_close(h,note,buyer,choice,price,credit,now):return False
-        auction_sold(now,zid,p,price,credit)
-        return True
+    while True:
+        win=building_bids(now,people,note,h,zid,value,'дом',set(),False,residential=True)
+        if not win:return False
+        price,p,(choice,credit)=win
+        buyer=p.household
+        if not isinstance(choice,tuple):break
+        lot=note['auction']
+        count=len(lot['bids'])
+        if resident_close(h,note,buyer,choice,price,credit,now):
+            auction_sold(now,zid,p,price,credit)
+            return True
+        # A rejected split removes its own bid. Try the next family only
+        # after a confirmed rollback and with a strictly smaller bid list.
+        if not choice[2].get('neighbor') or len(lot['bids'])>=count:return False
+        if not mortgage_title(h,zid) or not rehousing_enabled() or note.get('vacated'):return False
+        lot.pop('next',None)
     state=book.family['ep15']
     before=h.funds.money
     net=before+price-(note['total']-note['paid'])
@@ -420,8 +475,9 @@ def report_auctions(out,mode):
         bids=lot['bids']
         top=max((b[0] for b in bids.values()),default=lot['floor'])
         moves=sum(key in lot.get('moves',{}) for key in bids)
-        visitors=sum(isinstance(lot.get('moves',{}).get(key),list) for key in bids)
-        out('{} #{} | {} § | семей {} | для проживания {} | из них у родных {} | закрытие в день {}'.format(
-            lot['title'],lot['zone'],top,len(bids),moves,visitors,lot['end']//DAY+1))
+        neighbors=sum(key.startswith('shared:') for key in bids)
+        visitors=sum(isinstance(lot.get('moves',{}).get(key),list) for key in bids)-neighbors
+        out('{} #{} | {} § | семей {} | для проживания {} | у родных {} | с соседями {} | закрытие в день {}'.format(
+            lot['title'],lot['zone'],top,len(bids),moves,visitors,neighbors,lot['end']//DAY+1))
     for day,zid,msg in reversed(state.get('actions',[])[-7:]):
         out('День {} | #{} | {}'.format(day,zid,msg))
