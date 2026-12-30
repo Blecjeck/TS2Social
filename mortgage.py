@@ -3,7 +3,8 @@ def mortgage_offer(h,m,price,row,zid,now):
     state=book.family.get('mortgage',{})
     down=row['saved']
     if state.get('paused') or down*5<price or down>=price:return
-    if str(h.id) in state.get('loans',{}):return
+    # A visiting family receives its own household ID only after winning.
+    if h is not None and str(h.id) in state.get('loans',{}):return
     principal=price-down
     total=principal+(principal+9)//10
     weekly=(total+15)//16

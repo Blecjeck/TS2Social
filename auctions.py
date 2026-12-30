@@ -72,6 +72,88 @@ def awaiting_home_auction(key,now):
         if bids and max(bids,key=lambda k:bids[k][0])==key:return True
     return False
 
+# The bid belongs to the recorded visitors, even though their cash is still
+# held in the host household. Persist only the address and member IDs.
+def guest_bid_plan(host,row,beds,now):
+    if not host or not host.home_zone_id or not search_ready(host):return
+    if guest_family(host)!=row['family']:return
+    ids=set(row['ids'])
+    members=list(host.sim_info_gen())
+    group=[p for p in members if p.sim_id in ids]
+    if not ids or len(group)!=len(ids) or sum(p.is_human for p in group)>beds[0]:return
+    if not any(grown(p) and estate_live(p) for p in members if p.sim_id not in ids):return
+    adult=next((p for p in group if grown(p) and estate_live(p) and not move_permission(p,None,True)),None)
+    if not adult:return
+    group.sort(key=lambda p:p is not adult)
+    amount=min(row['saved'],host.funds.money-row['reserve'])
+    if amount<=5000:return
+    # Count personal liabilities of departing members only.
+    weekly=0
+    for note,sid,w in buyout_notes(host):
+        if int(sid) not in ids:continue
+        if note['owed'].get(sid,0) or portfolio_due(note,now)>sum(note['owed'].values()):return
+        total=sum(note['borrowers'].values())
+        weekly+=(note['weekly']*w+total-1)//total
+    for building in unit_records():
+        weights=building.get('shares',{})
+        owned=[sid for sid in weights if int(sid) in ids]
+        finance=building.get('finance')
+        if not owned or not finance:continue
+        if portfolio_due(finance,now):return
+        parts=share_split(finance['weekly'],weights,building.get('paymentTurn',0))
+        weekly+=sum(parts[sid] for sid in owned)
+    saved=amount-5000-2*weekly
+    if saved<=0:return
+    budget=dict(old=[host.home_zone_id,sorted(ids)],saved=saved,reserve=5000,
+                guests=group,amount=amount,beds=beds)
+    return adult,(None,None,budget)
+
+def guest_auction_close(seller,note,host,budget,price,loan,now):
+    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    state=book.family['landlords']
+    key=str(host.id)
+    row=state['guests'].get(key)
+    if not row or state.get('stay') or guest_family(host)!=row['family']:return False
+    if budget['old']!=[host.home_zone_id,sorted(row['ids'])]:return False
+    amount=budget['amount']
+    if amount>min(row['saved'],host.funds.money-row['reserve']):return False
+    group=budget['guests']
+    before=host.funds.money
+    def purchase(dst):
+        if not story_allow('in',group[0]) or (Lots.get_household_weight(dst,*budget['beds']) or 0)<=0:
+            raise ValueError('guest household not eligible')
+        if (host.home_zone_id!=budget['old'][0] or host.funds.money!=before-amount
+                or dst.funds.money!=amount or sorted(s.sim_id for s in dst.sim_info_gen())!=budget['old'][1]):
+            raise RuntimeError('guest split changed')
+        plan=(None,None,dict(old=0,reserve=5000,fromHost=host.id))
+        if not resident_close(seller,note,dst,plan,price,loan,now):
+            raise RuntimeError('guest purchase rejected')
+    try:
+        relocate(group,None,amount,True,lease=purchase)
+    except Exception as exc:
+        dst=group[0].household
+        if not dst or dst is host or dst.home_zone_id!=note['zone']:
+            if host.funds.money!=before or guest_family(host)!=row['family']:
+                book.family['ep15']['failure']='не подтверждён возврат гостей в семью #{}'.format(key)
+                raise
+            if not mortgage_title(seller,note['zone']) or book.family['ep15'].get('failure'):raise
+            # Leave the other bids available for the next settlement pass.
+            lot=note['auction']
+            lot['bids'].pop(key,None)
+            lot.get('moves',{}).pop(key,None)
+            row['reason']='покупка отменена, продолжают поиск жилья'
+            auction_log(now,note['zone'],'выезд от родных #{} отменён | {}'.format(key,type(exc).__name__))
+            return False
+        note['vacated']=True
+        if loan and str(dst.id) not in book.family.get('mortgage',{}).get('loans',{}):
+            mortgage_open(dst,loan,now)
+        book.family['ep15']['failure']='проверьте покупку дома #{}'.format(note['zone'])
+        error(exc)
+    state['guests'].pop(key,None)
+    landlord_log(state,now,note['zone'],'выезд от родных #{} | новая семья #{} | переехали {} | бюджет {} §'.format(
+        key,group[0].household_id,len(group),amount))
+    return True
+
 # Only primary houses can be bought for occupancy. Resolve all handles each round.
 def auction_residents(now,people,seller,zone,closing):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
@@ -86,7 +168,14 @@ def auction_residents(now,people,seller,zone,closing):
             if grown(p) and estate_live(p) and story_allow('in',p) and story_allow('out',p):
                 yield p,(m,owner,budget)
     loans=book.family.get('mortgage',{}).get('loans',{})
-    guests=book.family.get('landlords',{}).get('guests',{})
+    landlords=book.family.get('landlords',{})
+    guests=landlords.get('guests',{})
+    if not landlords.get('stay'):
+        for key,row in list(guests.items()):
+            host=services.household_manager().get(int(key))
+            if host is seller:continue
+            candidate=guest_bid_plan(host,row,beds,now)
+            if candidate:yield candidate
     for p in people:
         if not p or not estate_live(p) or not grown(p):continue
         h=p.household
@@ -97,6 +186,11 @@ def auction_residents(now,people,seller,zone,closing):
 
 def resident_terms(h,plan,price,zone,now):
     m,owner,budget=plan
+    if 'guests' in budget:
+        if budget['saved']>=price:return plan,None
+        loan=mortgage_offer(None,None,price,budget,zone,now)
+        if loan:return plan,loan
+        return
     if buyout_late(h,now):return
     weekly=buyout_weekly(h)
     for row in unit_records():
@@ -111,6 +205,7 @@ def resident_terms(h,plan,price,zone,now):
 
 def resident_close(seller,note,buyer,plan,price,loan,now):
     m,owner,budget=plan
+    if 'guests' in budget:return guest_auction_close(seller,note,buyer,budget,price,loan,now)
     old=budget['old']
     zid=note['zone']
     mgr=services.household_manager()
@@ -170,7 +265,9 @@ def resident_close(seller,note,buyer,plan,price,loan,now):
     guard_effect(queue_evicted,seller,zid,now)
     for s in seller.sim_info_gen():guard_effect(s.inject_into_inactive_zone,0)
     for s in buyer.sim_info_gen():guard_effect(s.inject_into_inactive_zone,zid)
-    msg='семья #{} переехала в свой дом | {} | {} §'.format(key,'из аренды' if old else 'без прежнего адреса',price)
+    origin='из аренды' if old else 'без прежнего адреса'
+    if 'fromHost' in budget:origin='от родных #{}'.format(budget['fromHost'])
+    msg='семья #{} переехала в свой дом | {} | {} §'.format(key,origin,price)
     auction_log(now,zid,msg)
     landlord_log(book.family.setdefault('homebuy',{}),now,zid,msg)
     return True
@@ -294,7 +391,8 @@ def report_auctions(out,mode):
         bids=lot['bids']
         top=max((b[0] for b in bids.values()),default=lot['floor'])
         moves=sum(key in lot.get('moves',{}) for key in bids)
-        out('{} #{} | {} § | семей {} | для проживания {} | закрытие в день {}'.format(
-            lot['title'],lot['zone'],top,len(bids),moves,lot['end']//DAY+1))
+        visitors=sum(isinstance(lot.get('moves',{}).get(key),list) for key in bids)
+        out('{} #{} | {} § | семей {} | для проживания {} | из них у родных {} | закрытие в день {}'.format(
+            lot['title'],lot['zone'],top,len(bids),moves,visitors,lot['end']//DAY+1))
     for day,zid,msg in reversed(state.get('actions',[])[-7:]):
         out('День {} | #{} | {}'.format(day,zid,msg))

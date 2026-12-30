@@ -199,6 +199,9 @@ def process_guest_moves(now):
                 del guests[key]
                 landlord_log(state,now,row['old'],'выезд отменён | семья #{} изменилась'.format(key))
                 continue
+            if awaiting_home_auction(key,now):
+                row['reason']='лидируют на аукционе, ждут итогов'
+                continue
             if flats is None:flats=sorted(search_flats(now,state),key=lambda x:x[:2])
             result=guest_move(h,row,flats)
             if isinstance(result,str):
