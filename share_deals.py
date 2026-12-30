@@ -13,7 +13,8 @@ def stake_prices(row,value):
 def stake_budget(h,row,new_weights,arrears,now):
     primary=book.family.get('mortgage',{}).get('loans',{}).get(str(h.id))
     if primary and portfolio_due(primary,now):return -1
-    weekly=primary['weekly'] if primary else 0
+    if buyout_late(h,now):return -1
+    weekly=(primary['weekly'] if primary else 0)+buyout_weekly(h)
     for other in unit_records():
         note=other.get('finance')
         if not note:continue
@@ -31,7 +32,7 @@ def stake_budget(h,row,new_weights,arrears,now):
         weekly+=share_weekly(other,h)
     return h.funds.money-5000-2*weekly-arrears
 
-def stake_buyer(row,sid,homes,cash,now,people,external):
+def stake_buyer(row,sid,homes,cash,now,people,external,divisor,arrears):
     weights=row['shares']
     excluded={t.id for z in row['units'] for t in (services.household_manager().get_by_home_zone_id(z),) if t}
     excluded.add(homes[sid].id)
@@ -40,19 +41,22 @@ def stake_buyer(row,sid,homes,cash,now,people,external):
         if not estate_live(p) or not grown(p) or pack_reserved(p):continue
         h=p.household
         bid=str(p.sim_id)
-        if h.id in excluded or h.funds.money<cash+5000:continue
+        if h.id in excluded or h.funds.money<5000+(cash+3)//4:continue
         if external and (h in homes.values() or not mortgage_title(h,h.home_zone_id)):continue
         if not block_party(h) or not story_allow(None,p):continue
-        merged=dict(weights)
-        merged[bid]=merged.get(bid,0)+merged.pop(sid)
-        available=stake_budget(h,row,merged,row.get('shareDue',{}).get(sid,0),now)
-        if available<cash:continue
-        rank=(weights.get(bid,0),available,-p.sim_id)
-        if not best or rank>best[0]:best=rank,bid,h,merged
+        merged=merge_stake(weights,sid,bid,divisor)
+        available=stake_budget(h,row,merged,arrears,now)
+        credit=None
+        if available<cash:
+            if external:continue
+            credit=buyout_terms(bid,cash,available,now)
+            if not credit:continue
+        rank=(credit is None,weights.get(bid,0),available,-p.sim_id)
+        if not best or rank>best[0]:best=rank,bid,h,merged,credit,divisor,arrears
     return best
 
 def stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now):
-    _,bid,buyer,merged=offer
+    _,bid,buyer,merged,credit,divisor,arrears=offer
     seller=homes[sid]
     registered=services.household_manager().get(row['owner'])
     tracker,units=snapshot
@@ -62,13 +66,18 @@ def stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now):
     if not block_party(registered) or not block_party(seller) or not block_party(buyer):return False
     before=seller.funds.money,buyer.funds.money
     overdue=dict(row.get('shareDue',{}))
-    overdue[bid]=overdue.get(bid,0)+overdue.pop(sid,0)
+    overdue[bid]=overdue.get(bid,0)+arrears
+    overdue[sid]=overdue.get(sid,0)-arrears
+    if not overdue[sid]:del overdue[sid]
     old_weight=row['shares'][sid]
-    total=sum(merged.values())
+    total=sum(row['shares'].values())*divisor
     # If the registered family exits entirely, move the live leases to the buyer.
     transfer=registered is not buyer and not any(estate_person(int(i)).household is registered for i in merged)
     try:
-        if not property_payment(buyer,seller,cash):return False
+        if credit:
+            market_balance(buyer,before[1]-credit['down'])
+            market_balance(seller,before[0]+cash)
+        elif not property_payment(buyer,seller,cash):return False
         if transfer and not block_transfer(state,row,tracker,units,registered,buyer,0,now,inherit=True):
             raise RuntimeError('manager transfer rejected')
     except Exception:
@@ -78,10 +87,12 @@ def stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now):
                 state['failure']='не подтверждён возврат денег за долю #{}'.format(key)
                 error(exc)
         raise
+    if credit:row.setdefault('buyouts',[]).append(credit)
     row.update(shares=merged,shareDue=overdue,lastStake=now,stakeAfter=now+14*DAY)
     row.pop('stakeOffer',None)
     msg='{} → {} | доля {}/{} | цена {} § | долг {} § | выплата {} §'.format(
         display_name(estate_person(int(sid))),display_name(estate_person(int(bid))),old_weight,total,gross,debt,cash)
+    if credit:msg+=' | взнос {} § | кредит {} §'.format(credit['down'],credit['total'])
     landlord_log(state,now,int(key),msg)
     log=state.setdefault('stakeLog',[])
     log.append([now//DAY+1,int(key),msg])
@@ -112,6 +123,7 @@ def stake_step(state,key,row,group,now,people):
     if not listing:
         candidates=[]
         for sid,h in homes.items():
+            if any(sid in n['borrowers'] for n in row.get('buyouts',())):continue
             if sid not in prices or prices[sid][0]<=prices[sid][1]:continue
             if not block_party(h) or not story_allow(None,estate_person(int(sid))):continue
             late=row.get('shareDue',{}).get(sid,0)
@@ -119,18 +131,28 @@ def stake_step(state,key,row,group,now,people):
             if not (late or low or (now//DAY+int(sid)+int(key))%28==0):continue
             candidates.append((late,-h.funds.money,sid))
         if not candidates:return
-        listing=row['stakeOffer']=dict(sid=max(candidates)[2],since=now)
+        chosen=max(candidates)[2]
+        # Offer the full interest for arrears, otherwise try selling half first.
+        divisor=1 if row.get('shareDue',{}).get(chosen) or (now//(28*DAY)+int(chosen))%3==0 else 2
+        if row['shares'][chosen]*64<sum(row['shares'].values())*divisor:divisor=1
+        listing=row['stakeOffer']=dict(sid=chosen,since=now,divisor=divisor)
     sid=listing['sid']
-    if sid not in prices:return
-    gross,debt=prices[sid]
-    cash=gross-debt
-    listing.update(cash=cash,debt=debt)
-    if cash<=0 or not block_party(homes[sid]) or not story_allow(None,estate_person(int(sid))):return
-    peers=(estate_person(int(i)) for i in homes if i!=sid)
-    offer=stake_buyer(row,sid,homes,cash,now,peers,False)
-    if not offer and now-listing['since']>=7*DAY:
-        offer=stake_buyer(row,sid,homes,cash,now,people,True)
-    if offer:return stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now)
+    if sid not in prices or any(sid in n['borrowers'] for n in row.get('buyouts',())):return
+    if not block_party(homes[sid]) or not story_allow(None,estate_person(int(sid))):return
+    divisor=listing.get('divisor',1)
+    while divisor<=4:
+        gross,debt,arrears=stake_fraction(row,sid,*prices[sid],divisor)
+        cash=gross-debt
+        if cash<=0:return
+        listing.update(cash=cash,debt=debt,divisor=divisor)
+        peers=(estate_person(int(i)) for i in homes if i!=sid)
+        offer=stake_buyer(row,sid,homes,cash,now,peers,False,divisor,arrears)
+        if offer:return stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now)
+        if divisor==4 or row['shares'][sid]*64<sum(row['shares'].values())*divisor*2:break
+        divisor*=2
+    if now-listing['since']>=7*DAY:
+        offer=stake_buyer(row,sid,homes,cash,now,people,True,divisor,arrears)
+        if offer:return stake_close(state,key,row,sid,homes,offer,gross,debt,snapshot,now)
 
 def process_stakes(now,people):
     if not rehousing_enabled() or rental_service() is None:return

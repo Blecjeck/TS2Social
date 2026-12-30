@@ -109,7 +109,7 @@ def process_mortgages(now):
                 row['earlyCheck']=now+DAY
                 balance=row['total']-row['paid']
                 if (balance>0 and now<row['start']+16*7*DAY
-                        and household.funds.money>=balance+max(5000,2*row['weekly'])+sum(
+                        and household.funds.money>=balance+max(5000,2*row['weekly'])+2*buyout_weekly(household)+sum(
                             2*share_weekly(r,household) for r in unit_records() if r.get('finance'))
                         and mortgage_title(household,row['zone']) and search_ready(household,True)
                         and key not in book.family.get('landlords',{}).get('guests',{})):

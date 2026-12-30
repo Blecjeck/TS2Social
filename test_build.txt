@@ -33,6 +33,7 @@ src=src.replace('# BLOCK_SALES_CODE',open('block_sales.py',encoding='utf-8').rea
 src=src.replace('# BLOCK_ESTATES_CODE',open('block_estates.py',encoding='utf-8').read())
 src=src.replace('# SHARES_CODE',open('shares.py',encoding='utf-8').read())
 src=src.replace('# SHARE_DEALS_CODE',open('share_deals.py',encoding='utf-8').read())
+src=src.replace('# BUYOUT_CODE',open('buyouts.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 N=types.SimpleNamespace
 class Bills22:

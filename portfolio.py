@@ -7,17 +7,18 @@ def portfolio_terms(h,state,price,now,assume=None):
     key=str(h.id)
     mortgage=book.family.get('mortgage',{})
     primary=mortgage.get('loans',{}).get(key)
-    weekly=0
+    if buyout_late(h,now):return
+    weekly=buyout_weekly(h)
     if primary:
         if primary['zone']!=h.home_zone_id or portfolio_due(primary,now):return
-        weekly=primary['weekly']
+        weekly+=primary['weekly']
     owned=[r for r in state['buildings'].values() if r['owner']==h.id or h in share_homes(r).values()]
     if owned and state.get('singleOnly'):return
     for r in owned:
         if r.get('layoutBlocked') or now<r.get('acquired',-7*DAY)+7*DAY:return
         for z in r['units']:
             m=services.business_service().get_business_manager_for_zone(z)
-            if not m or m.owner_household_id!=h.id or not m.is_open or not m.is_unit_occupied():return
+            if not m or m.owner_household_id!=r['owner'] or not m.is_open or not m.is_unit_occupied():return
         note=r.get('finance')
         if note:
             if portfolio_due(note,now):return
@@ -99,6 +100,7 @@ def portfolio_step(state,key,r,now,active):
     note['status']='просрочка {} §, {} дн.'.format(due,late)
     if late<21 or book.family.get('mortgage',{}).get('noLoss') or any(r.get('rentPending',{}).values()):return
     # Never terminate a tenant's contract for the owner's debt.
+    if r.get('buyouts'):return
     if r.get('apartments') and not r.get('detached'):
         block_repossess(state,key,r,h,adult,managers,now)
         return

@@ -41,6 +41,7 @@ def inherit_shares(tx,key,row,primary=None):
     else:
         if not ids:ids=[sid for sid in old if sid!=dead]
         if not ids:return
+        inherit_buyouts(row,dead,ids)
         weights={sid:w*len(ids) for sid,w in old.items() if sid!=dead}
         for sid in ids:weights[sid]=weights.get(sid,0)+old[dead]
         import math
@@ -169,6 +170,11 @@ def report_shares(out,mode=''):
     now=clock()
     if book.status not in ('new','loaded','saved'):return out('Журнал недоступен')
     state=book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))
+    if mode in ('crediton','creditoff'):
+        state['noBuyouts']=mode=='creditoff'
+        book.family['stamp']=now
+    out('Новые кредиты на выкуп '+('OFF' if state.get('noBuyouts') or state.get('noFinance')
+        or book.family.get('mortgage',{}).get('paused') else 'ON'))
     if mode in ('on','off'):
         state['noStakes']=mode=='off'
         book.family['stamp']=now
@@ -186,14 +192,19 @@ def report_shares(out,mode=''):
         listing=row.get('stakeOffer')
         if listing and listing.get('cash') is not None:
             seller=estate_person(int(listing['sid']))
-            out('Продаёт {} | выплата {} § | долг {} § | {}'.format(
-                display_name(seller) if seller else listing['sid'],listing['cash'],listing['debt'],
+            out('Продаёт {} | 1/{} своей доли | выплата {} § | долг {} § | {}'.format(
+                display_name(seller) if seller else listing['sid'],listing.get('divisor',1),listing['cash'],listing['debt'],
                 'открытая продажа' if now>=listing['since']+7*DAY else 'приоритет совладельцев'))
         for sid,w in weights.items():
             p=estate_person(int(sid))
             out('{} | {}/{} | {} §/нед. | долг {} § | к выплате {} §'.format(
                 display_name(p) if p else '#'+sid,w,sum(weights.values()),parts[sid],
                 row.get('shareDue',{}).get(sid,0),row.get('rentPending',{}).get(sid,0)))
+            for note in row.get('buyouts',()):
+                if sid not in note['borrowers']:continue
+                payment=share_split(note['weekly'],note['borrowers'],note['turn'])[sid]
+                out('Выкуп | остаток по кредиту {} § | личный взнос {} §/нед. | просрочка {} §'.format(
+                    note['total']-note['paid'],payment,note['owed'].get(sid,0)))
     if not found:out('Совместных домов пока нет')
     for day,zid,msg in reversed(state.get('stakeLog',[])[-5:]):
         out('День {} | дом #{} | {}'.format(day,zid,msg))

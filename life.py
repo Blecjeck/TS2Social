@@ -388,6 +388,7 @@ def background_tick(handle):
         guard_effect(pay_share_rent,now)
         guard_effect(process_mortgages,now)
         guard_effect(process_portfolio,now)
+        guard_effect(process_buyouts,now)
         guard_effect(process_stakes,now,people)
         guard_effect(process_block_sales,now,people)
         guard_effect(process_homebuy,now)

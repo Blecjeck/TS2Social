@@ -142,7 +142,7 @@ def process_block_sales(now,people):
     groups={tuple(u):g for u,g in rental_groups() if len(u)>1}
     for key,row in list(state['buildings'].items()):
         if row.get('detached') or row.get('layoutBlocked'):continue
-        if row.get('stakeOffer') or now<row.get('lastStake',-28*DAY)+28*DAY:continue
+        if row.get('buyouts') or row.get('stakeOffer') or now<row.get('lastStake',-28*DAY)+28*DAY:continue
         group=groups.get(tuple(row['units']))
         if not group or now<row.get('lastSale',-28*DAY)+28*DAY:continue
         seller=services.household_manager().get(row['owner'])
