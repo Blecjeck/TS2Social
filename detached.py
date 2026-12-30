@@ -36,14 +36,14 @@ def detached_candidates(state):
             offer=detached_offer(zid)
             if offer:yield offer[0],zid,offer[1]
 
-def detached_purchase(h,zid,price,desc,retained=False,finance=None):
+def detached_purchase(h,zid,price,desc,retained=False,finance=None,appraisal=None):
     from business.business_enums import BusinessType
     bs=services.business_service()
     funds=h.funds
     before=funds.money
     charge=0 if retained else (finance['down'] if finance else price)
     if price<=0 or (not retained and (charge<=0 or before-charge<5000)):return False
-    if not estate_home(h) or home_busy(h,not retained) or detached_offer(zid)!=(price,desc):return False
+    if not estate_home(h) or home_busy(h,not retained) or detached_offer(zid)!=(price if appraisal is None else appraisal,desc):return False
     kind=BusinessType.RENTAL_UNIT
     old=services.get_rent(desc)
     if old is None:return False

@@ -34,6 +34,7 @@ src=src.replace('# BLOCK_ESTATES_CODE',open('block_estates.py',encoding='utf-8')
 src=src.replace('# SHARES_CODE',open('shares.py',encoding='utf-8').read())
 src=src.replace('# SHARE_DEALS_CODE',open('share_deals.py',encoding='utf-8').read())
 src=src.replace('# BUYOUT_CODE',open('buyouts.py',encoding='utf-8').read())
+src=src.replace('# AUCTION_CODE',open('auctions.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 import zipfile
 with zipfile.ZipFile('TS2Social.ts4script','w') as archive:archive.writestr('ts2social.pyc',importlib.util.MAGIC_NUMBER+bytes(12)+marshal.dumps(code))

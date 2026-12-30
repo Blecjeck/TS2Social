@@ -58,7 +58,7 @@ def block_verify(tracker,units,owner):
         if t and (t.home_zone_id!=z or rental_service()._get_property_owner_hh_id(z)!=owner):return False
     return True
 
-def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
+def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False,auction_charge=None):
     from business.business_enums import BusinessType
     bs=services.business_service()
     svc=rental_service()
@@ -73,11 +73,14 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
     if not inherit and row.get('shares'):
         payouts=share_sale(row,buyer,cash)
         if not payouts:return False
-    if not inherit and (any(v+a>h.funds.MAX_FUNDS for h,v,a in payouts) or before[1]-cash<5000):return False
+    charge=cash if auction_charge is None else auction_charge
+    if not inherit and (any(v+a>h.funds.MAX_FUNDS for h,v,a in payouts) or before[1]-charge<5000):return False
     touched=[]
     try:
-        for recipient,_,amount in payouts:
-            if amount and not property_payment(buyer,recipient,amount):raise RuntimeError('seller payment failed')
+        if auction_charge is not None:market_balance(buyer,before[1]-charge)
+        for recipient,original,amount in payouts:
+            if auction_charge is not None:market_balance(recipient,original+amount)
+            elif amount and not property_payment(buyer,recipient,amount):raise RuntimeError('seller payment failed')
         for z,m,t,contract,funds in units:
             touched.append((z,m,t,funds))
             del src.business_managers[z]
@@ -89,7 +92,7 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
                 svc._add_tenant(buyer.id,t.id)
                 svc._apply_relationship_between_households(buyer.id,t.id,True)
         if not block_verify(dst,units,buyer.id):raise RuntimeError('lease transfer mismatch')
-        if buyer.funds.money!=before[1]-cash or any(h.funds.money!=v+a for h,v,a in payouts):
+        if buyer.funds.money!=before[1]-charge or any(h.funds.money!=v+a for h,v,a in payouts):
             raise RuntimeError('sale balance mismatch')
     except Exception:
         def restore(z,m,t,funds):
@@ -119,10 +122,12 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
         if failed:
             state['failure']='не подтверждён откат продажи здания #{}'.format(row['units'][0])
         raise
-    # Keep the original finance object, including arrears, start date and next due date.
+    # Auction settlement replaces the loan in the caller after a confirmed transfer.
     row.update(owner=buyer.id,acquired=now)
     if not inherit:
         row['lastSale']=now
+        if auction_charge is not None:
+            for field in ('heirs','inherited'):row.pop(field,None)
         for field in ('shares','rentPending','shareDue','rentTurn','paymentTurn','stakeOffer','stakeAfter','lastStake'):row.pop(field,None)
     for z,m,t,_,_ in units:
         entry=book.family.get('landlords',{}).get('units',{}).get(str(z))
@@ -141,6 +146,7 @@ def process_block_sales(now,people):
     book.family['stamp']=now
     groups={tuple(u):g for u,g in rental_groups() if len(u)>1}
     for key,row in list(state['buildings'].items()):
+        if (row.get('finance') or {}).get('auction') or any(n.get('auction') for n in row.get('buyouts',())):continue
         if row.get('detached') or row.get('layoutBlocked'):continue
         if row.get('buyouts') or row.get('stakeOffer') or now<row.get('lastStake',-28*DAY)+28*DAY:continue
         group=groups.get(tuple(row['units']))

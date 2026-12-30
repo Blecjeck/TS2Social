@@ -63,7 +63,7 @@ def portfolio_buyer(people,state,price,now,multi=False):
         if not best or rank>best[0]:best=rank,h,note
     if best:return best[1:]
 
-def portfolio_step(state,key,r,now,active):
+def portfolio_step(state,key,r,now,active,people):
     note=r['finance']
     gap=max(0,now-note['last'])
     note['last']=now
@@ -95,64 +95,16 @@ def portfolio_step(state,key,r,now,active):
         return
     oldest=note['start']+(note['paid']//note['weekly']+1)*7*DAY
     due=portfolio_due(note,now)
+    if not due or now-oldest<21*DAY:note.pop('auction',None)
     if not due:
         note.update(next=oldest,status='по графику')
         return
     late=max(0,(now-oldest)//DAY)
     note['status']='просрочка {} §, {} дн.'.format(due,late)
     if late<21 or book.family.get('mortgage',{}).get('noLoss') or any(r.get('rentPending',{}).values()):return
-    # Never terminate a tenant's contract for the owner's debt.
-    if r.get('buyouts'):return
-    if r.get('apartments') and not r.get('detached'):
-        block_repossess(state,key,r,h,adult,managers,now)
-        return
-    if not r.get('detached') or len(managers)!=1 or not detached_ready(r) or not h.home_zone_id:return
-    m=managers[0]
-    z=r['units'][0]
-    if h.home_zone_id==z or m.is_open or not rental_empty(z) or m.paid_rent_awaiting_transfer:return
-    if not story_allow('out',adult) or not search_ready(h,True):return
-    from business.business_enums import BusinessType
-    if m.business_type!=BusinessType.RENTAL_UNIT or m.business_zone_id!=z:return
-    bs.remove_owner(z,h.id,BusinessType.INVALID)
-    if bs.get_business_manager_for_zone(z) is None:
-        del state['buildings'][key]
-        state.setdefault('houseRetry',{})[key]=now+7*DAY
-        landlord_log(state,now,z,'семья #{} | пустующий дом изъят за просрочку'.format(h.id))
+    auction_building(state,key,r,h,adult,now,people)
 
-def block_repossess(state,key,r,h,adult,managers,now):
-    from business.business_enums import BusinessType
-    units=r['units']
-    if not h.home_zone_id or not story_allow('out',adult) or not search_ready(h,True):return
-    if not any(u==units and all(rental_empty(z) for z in g) for u,g in rental_groups()):return
-    kind=BusinessType.RENTAL_UNIT
-    bs=services.business_service()
-    for z,m in zip(units,managers):
-        if (m.business_type!=kind or m.business_zone_id!=z or m.owner_household_id!=h.id
-                or m.is_open or m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer):return
-    try:
-        for z in units:
-            bs.remove_owner(z,h.id,kind)
-            m=bs.get_business_manager_for_zone(z)
-            if m and m.owner_household_id:raise RuntimeError('building release rejected')
-    except Exception:
-        # Reattach only units still vacant and unowned after a partial release.
-        try:
-            missing=[]
-            for z in units:
-                m=bs.get_business_manager_for_zone(z)
-                if (m is None or not m.owner_household_id) and rental_empty(z):missing.append((z,m))
-            if missing:unit_attach(h.id,missing)
-            if any(bs.get_business_manager_for_zone(z).owner_household_id!=h.id for z in units):
-                raise RuntimeError('building ownership mismatch')
-        except Exception:
-            r['layoutBlocked']=True
-            state['failure']='не подтверждено восстановление здания #{}'.format(key)
-        raise
-    del state['buildings'][key]
-    state.setdefault('houseRetry',{})[key]=now+7*DAY
-    landlord_log(state,now,int(key),'пустующее здание изъято целиком | квартир {}'.format(len(units)))
-
-def process_portfolio(now):
+def process_portfolio(now,people):
     if book.session is not services.sim_info_manager() or book.status not in ('new','loaded','saved'):return
     state=book.family.get('ep15',{})
     stories=services.get_story_progression_service()
@@ -161,7 +113,7 @@ def process_portfolio(now):
     for key,r in list(state.get('buildings',{}).items()):
         if not r.get('finance'):continue
         book.family['stamp']=now
-        try:portfolio_step(state,key,r,now,active)
+        try:portfolio_step(state,key,r,now,active,people)
         except Exception as exc:
             if r.get('finance'):r['finance'].update(next=now+DAY,status='ошибка '+type(exc).__name__)
             error(exc)

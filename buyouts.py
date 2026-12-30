@@ -62,6 +62,7 @@ def buyout_step(state,key,row,note,now,active,population):
         if now-oldest<21*DAY:
             note.pop('saleStatus',None)
             note.pop('listed',None)
+            note.pop('auction',None)
         elif note.get('pledge'):buyout_foreclose(state,key,row,note,now,population)
         if not any(owed.values()):note['next']=oldest
 
@@ -136,6 +137,7 @@ def split_pledge(row,note,ids):
                    total=total,paid=paid[sid],weekly=max(schedule),owed={},turn=0)
         child['owed'][sid]=portfolio_due(child,child['last'])
         child['next']=min(child['next'],buyout_oldest(child))
+        for field in ('auction','listed','saleStatus'):child.pop(field,None)
         children.append(child)
     row['buyouts'].remove(note)
     row['buyouts'].extend(children)
@@ -218,31 +220,35 @@ def buyout_foreclose(state,key,row,note,now,population):
     arrears=row.get('shareDue',{}).get(sid,0)
     late=arrears*moved//whole
     debt=(liability-arrears)*moved//whole+late
-    # The minimum bid must retire the personal note in full.
-    cash=max(note['total']-note['paid'],gross*moved//whole-debt)
+    value=gross*moved//whole-debt
     priority=set(weights)|set(note.get('priority',()))|set(row.get('heirs',()))
     excluded={t.id for _,_,t,_,_ in snapshot[1] if t}
     excluded.add(homes[sid].id)
+    if book.family.get('auctions',{}).get('paused'):return
     public=now-note.setdefault('listed',now)>=7*DAY
     note['saleStatus']='открытая продажа' if public else 'приоритет наследников'
-    best=None
-    for p in population:
-        if not estate_live(p) or not grown(p) or pack_reserved(p):continue
-        bid=str(p.sim_id)
-        family=bid in priority
-        if not family and not public:continue
+    def candidates():
+        for p in population:
+            if not estate_live(p) or not grown(p) or pack_reserved(p):continue
+            family=str(p.sim_id) in priority
+            if not family and not public:continue
+            h=p.household
+            if not h or h.id in excluded or not block_party(h) or not story_allow(None,p):continue
+            if not family and not mortgage_title(h,h.home_zone_id):continue
+            yield p
+    def terms(p,cash):
         h=p.household
-        if h.id in excluded or h.funds.money<5000+(cash+3)//4:continue
-        if not block_party(h) or not story_allow(None,p):continue
-        if not family and not mortgage_title(h,h.home_zone_id):continue
+        bid=str(p.sim_id)
         merged=pledge_weights(weights,sid,bid,num,den)
-        if not merged:continue
+        if not merged:return
         available=stake_budget(h,row,merged,late,now)
         credit=None
         if available<cash:
-            if not family:continue
             credit=buyout_terms(bid,cash,available,now)
-            if not credit:continue
-        rank=(family,bid in weights,credit is None,available,-p.sim_id)
-        if not best or rank>best[0]:best=rank,bid,h,merged,credit,1,late
-    if best:stake_close(state,key,row,sid,homes,best,cash+debt,debt,snapshot,now,foreclosure=note)
+            if not credit:return
+        return (),bid,h,merged,credit,1,late
+    win=auction_round(note,now,int(key),'доля {}/{}'.format(num,den),value,candidates(),terms)
+    if not win:return
+    price,p,best=win
+    if stake_close(state,key,row,sid,homes,best,price+debt,debt,snapshot,now,foreclosure=note):
+        auction_sold(now,int(key),p,price,best[4])

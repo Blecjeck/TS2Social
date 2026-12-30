@@ -6,6 +6,8 @@ def resale_family(h,now,state,offers,buyers,profiles=None):
     if key in book.family.get('landlords',{}).get('guests',{}):return
     loans=book.family.get('mortgage',{})
     loan=loans.get('loans',{}).get(key)
+    if loan and (loan.get('auction') or (not loans.get('noLoss') and not book.family.get('auctions',{}).get('paused') and
+            now-loan['start']>=(loan['paid']//loan['weekly']+4)*7*DAY)):return
     if loan and (loan['zone']!=old or loans.get('paused') or loan.get('vacated')):return
     if not mortgage_title(h,old):return
     people=list(h.sim_info_gen())

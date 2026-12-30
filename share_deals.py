@@ -176,6 +176,7 @@ def process_stakes(now,people):
     book.family['stamp']=now
     groups={tuple(u):g for u,g in rental_groups() if len(u)>1}
     for key,row in rows:
+        if (row.get('finance') or {}).get('auction') or any(n.get('auction') for n in row.get('buyouts',())):continue
         if row.get('stakeOffer') and now-row['stakeOffer']['since']>=21*DAY:
             row.pop('stakeOffer')
             row['stakeAfter']=now+7*DAY

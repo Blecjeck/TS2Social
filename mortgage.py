@@ -38,21 +38,7 @@ def mortgage_title(h,zid):
     return bool(lot and lot[0].household_id==h.id and not lot[1]-{h.id}
                 and services.household_manager().get_by_home_zone_id(zid) is h)
 
-def mortgage_repossess(h,row,adult,now):
-    zid=row['zone']
-    if not story_allow('out',adult) or not search_ready(h,True) or not mortgage_title(h,zid):return False
-    if str(h.id) in book.family.get('landlords',{}).get('guests',{}):return False
-    mgr=services.household_manager()
-    try:
-        mgr.move_household_out_of_lot(h,False,0)
-        h.clear_household_lot_ownership()
-    finally:
-        if not h.home_zone_id:
-            row['vacated']=True
-            queue_evicted(h,zid,now)
-    return not h.home_zone_id and not mgr.get_by_home_zone_id(zid)
-
-def mortgage_step(state,key,row,now):
+def mortgage_step(state,key,row,now,people):
     mgr=services.household_manager()
     h=mgr.get(int(key))
     zid=row['zone']
@@ -60,7 +46,7 @@ def mortgage_step(state,key,row,now):
     if row.get('vacated') and not h.home_zone_id:
         queue_evicted(h,zid,now)
         if mgr.get_by_home_zone_id(zid) is h:return
-        return 'дом изъят за просрочку'
+        return 'дом продан на аукционе'
     if h.home_zone_id!=zid:return 'адрес изменился, взыскание прекращено'
     if row['paid']>=row['total']:return 'ипотека погашена'
     adult=next((p for p in h.sim_info_gen() if grown(p) and estate_live(p)),None)
@@ -77,16 +63,17 @@ def mortgage_step(state,key,row,now):
             landlord_log(state,now,zid,'семья #{} | платёж {} §'.format(key,paid))
         if row['paid']>=row['total']:return 'ипотека погашена'
     oldest=row['start']+(row['paid']//row['weekly']+1)*week
+    if now-oldest<21*DAY:row.pop('auction',None)
     if row['paid']>=scheduled:
         row.update(next=oldest,status='по графику')
         return
     late=max(0,(now-oldest)//DAY)
     row['status']='просрочка {} §, {} дн.'.format(scheduled-row['paid'],late)
     if late>=21 and not state.get('noLoss'):
-        if mortgage_repossess(h,row,adult,now):return 'дом изъят за просрочку'
-        row['status']+=' | выезд отложен'
+        if auction_home(h,row,adult,now,people):return 'дом продан на аукционе'
+        row['status']+=' | ожидание торгов'
 
-def process_mortgages(now):
+def process_mortgages(now,people):
     state=book.family.get('mortgage',{})
     loans=state.get('loans',{})
     if not loans or book.session is not services.sim_info_manager() or book.status not in ('new','loaded','saved'):return
@@ -123,7 +110,7 @@ def process_mortgages(now):
                             landlord_log(book.family.setdefault('resale',{}),now,row['zone'],msg)
                             continue
             if now<row['next']:continue
-            result=mortgage_step(state,key,row,now)
+            result=mortgage_step(state,key,row,now,people)
             if result:
                 del loans[key]
                 landlord_log(state,now,row['zone'],'семья #{} | {}'.format(key,result))
