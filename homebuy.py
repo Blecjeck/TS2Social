@@ -66,6 +66,7 @@ def homebuy_tenant(h,m,now,state,offers):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     old=h.home_zone_id
     key=str(h.id)
+    if awaiting_home_auction(key,now):return
     if key in book.family.get('mortgage',{}).get('loans',{}):return
     owner=services.household_manager().get(m.owner_household_id)
     if not unit_owner_ready(owner) or owner is h or not search_ready(h):return

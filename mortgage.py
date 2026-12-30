@@ -7,7 +7,7 @@ def mortgage_offer(h,m,price,row,zid,now):
     principal=price-down
     total=principal+(principal+9)//10
     weekly=(total+15)//16
-    if weekly>max(7*int(m.rent),row['reserve']//3):return
+    if weekly>max(7*int(m.rent) if m is not None else 0,row['reserve']//3):return
     return dict(zone=zid,price=price,down=down,total=total,weekly=weekly,paid=0,
                 start=now,last=now,next=now+7*DAY,status='первый взнос через неделю')
 

@@ -123,6 +123,9 @@ def process_rehousing(now):
             if not estate_home(h) or h.home_zone_id:
                 del queue[key]
                 continue
+            if awaiting_home_auction(key,now):
+                row['reason']='ожидание итогов аукциона'
+                continue
             if flats is None:flats=sorted(search_flats(now,state),key=lambda x:x[:2])
             result=find_address(h,row,flats,now)
             if result:

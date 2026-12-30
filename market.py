@@ -1,5 +1,5 @@
 # Buyers are existing EP15 households. Never manufacture a bid or a buyer.
-def market_buyers(now):
+def market_buyers(now,auction=False,require_grace=True):
     from business.business_enums import BusinessType
     mgr=services.household_manager()
     blocked={z for r in unit_records() if r.get('layoutBlocked') for z in r['units']}
@@ -8,12 +8,13 @@ def market_buyers(now):
         for zid,m in tuple(tracker.business_managers.items()):
             if zid in blocked or zid==services.current_zone_id() or not m.is_open:continue
             if m.business_zone_id!=zid or m.owner_household_id!=tracker.owner_household_id:continue
-            if not m.is_grace_period or not m.rent or not 0<m.rent<4294967295:continue
+            if (require_grace and not m.is_grace_period) or not m.rent or not 0<m.rent<4294967295:continue
             if m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer or not m.is_unit_occupied():continue
             h=mgr.get_by_home_zone_id(zid)
             owner=mgr.get(m.owner_household_id)
             if not h or h is owner or h.home_zone_id!=zid or not unit_owner_ready(owner) or not search_ready(h):continue
             key=str(h.id)
+            if not auction and awaiting_home_auction(key,now):continue
             if key in book.family.get('mortgage',{}).get('loans',{}):continue
             if key in book.family.get('landlords',{}).get('guests',{}):continue
             people=list(h.sim_info_gen())

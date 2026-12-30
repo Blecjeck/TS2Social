@@ -2,7 +2,7 @@
 def auction_log(now,zid,text):
     landlord_log(book.family.setdefault('auctions',{}),now,zid,text)
 
-def auction_round(note,now,zid,title,value,candidates,terms):
+def auction_round(note,now,zid,title,value,candidates,terms,residents=None):
     resale=book.family.get('resale',{})
     if (book.family.get('auctions',{}).get('paused') or resale.get('paused')
             or resale.get('noOwners') or resale.get('failure') or not rehousing_enabled()):return
@@ -28,6 +28,10 @@ def auction_round(note,now,zid,title,value,candidates,terms):
         key=str(p.household_id)
         if key in eligible:continue
         if key in bids and bids[key][1]!=p.sim_id:continue
+        if residents is not None and key in bids:
+            old=lot.get('moves',{}).get(key)
+            plan=residents.get(p.sim_id)
+            if old!=(plan[2]['old'] if plan else None):continue
         eligible[key]=p
     if now>=lot['end']:
         for key,(price,sid) in sorted(bids.items(),key=lambda b:-b[1][0]):
@@ -48,6 +52,10 @@ def auction_round(note,now,zid,title,value,candidates,terms):
         ceiling=value*(90+(p.sim_id+zid)%21)//100
         if price>ceiling or terms(p,price) is None:continue
         bids[key]=[price,p.sim_id]
+        if residents is not None:
+            moves=lot.setdefault('moves',{})
+            if p.sim_id in residents:moves[key]=residents[p.sim_id][2]['old']
+            else:moves.pop(key,None)
         highest=key
     if highest:auction_log(now,zid,'лидер #{} | {} § | семей {}'.format(highest,bids[highest][0],len(bids)))
 
@@ -55,20 +63,142 @@ def auction_sold(now,zid,p,price,credit):
     auction_log(now,zid,'победитель #{} | {} § | {}'.format(p.household_id,price,
         'взнос {} §, ипотека {} §/нед.'.format(credit['down'],credit['weekly']) if credit else 'без кредита'))
 
-def building_bids(now,people,note,h,zone,value,title,excluded,multi):
+def awaiting_home_auction(key,now):
+    if book.family.get('homebuy',{}).get('paused'):return False
+    for note in book.family.get('mortgage',{}).get('loans',{}).values():
+        lot=note.get('auction')
+        if not lot or now>lot['end'] or key not in lot.get('moves',{}):continue
+        bids=lot['bids']
+        if bids and max(bids,key=lambda k:bids[k][0])==key:return True
+    return False
+
+# Only primary houses can be bought for occupancy. Resolve all handles each round.
+def auction_residents(now,people,seller,zone,closing):
+    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    if book.family.get('homebuy',{}).get('paused'):return
+    beds=Lots.get_household_templates_and_bed_data(zone)
+    if not beds or not beds[0]:return
+    svc=rental_service()
+    for h,m,owner,budget,size in market_buyers(now,auction=True,require_grace=closing):
+        if size>beds[0] or owner is seller or h is seller:continue
+        if svc.get_property_owner_household_id(h.home_zone_id)!=owner.id:continue
+        for p in h.sim_info_gen():
+            if grown(p) and estate_live(p) and story_allow('in',p) and story_allow('out',p):
+                yield p,(m,owner,budget)
+    loans=book.family.get('mortgage',{}).get('loans',{})
+    guests=book.family.get('landlords',{}).get('guests',{})
+    for p in people:
+        if not p or not estate_live(p) or not grown(p):continue
+        h=p.household
+        if h.home_zone_id or h is seller or h.funds.money<=5000:continue
+        if str(h.id) in loans or str(h.id) in guests or not search_ready(h):continue
+        if sum(s.is_human for s in h.sim_info_gen())>beds[0] or not story_allow('in',p):continue
+        yield p,(None,None,dict(old=0,reserve=5000,saved=h.funds.money-5000))
+
+def resident_terms(h,plan,price,zone,now):
+    m,owner,budget=plan
+    if buyout_late(h,now):return
+    weekly=buyout_weekly(h)
+    for row in unit_records():
+        if h not in share_homes(row).values():continue
+        if row.get('finance') and portfolio_due(row['finance'],now):return
+        weekly+=share_weekly(row,h) if row.get('finance') else 0
+    reserve=budget['reserve']+2*weekly
+    saved=min(budget['saved'],h.funds.money-reserve)
+    if saved>=price:return plan,None
+    loan=mortgage_offer(h,m,price,dict(budget,saved=saved),zone,now)
+    if loan and h.funds.money-loan['down']>=2*loan['weekly']+2*weekly:return plan,loan
+
+def resident_close(seller,note,buyer,plan,price,loan,now):
+    m,owner,budget=plan
+    old=budget['old']
+    zid=note['zone']
+    mgr=services.household_manager()
+    svc=rental_service()
+    before=seller.funds.money
+    cash=buyer.funds.money
+    charge=loan['down'] if loan else price
+    net=before+price-(note['total']-note['paid'])
+    if net>seller.funds.MAX_FUNDS or cash-charge<budget['reserve']:return False
+    if not mortgage_title(seller,zid) or (buyer.home_zone_id or 0)!=old or not search_ready(buyer):return False
+    if m is not None and (mgr.get_by_home_zone_id(old) is not buyer or not m.is_grace_period
+            or services.business_service().get_business_manager_for_zone(old) is not m
+            or svc.get_property_owner_household_id(old)!=owner.id or not m.is_unit_occupied()
+            or not m.is_open or m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer):return False
+    state=book.family['ep15']
+    try:
+        market_balance(buyer,cash-charge)
+        market_balance(seller,net)
+        seller.clear_household_lot_ownership()
+        if seller.home_zone_id or not rental_empty(zid):raise RuntimeError('seller release')
+        if m is not None:
+            svc.evict_tenant(buyer.id,lease_break=True)
+            if buyer.home_zone_id or m.is_open or mgr.get_by_home_zone_id(old):raise RuntimeError('lease')
+        buyer.move_into_zone(zid)
+        if not mortgage_title(buyer,zid) or buyer.funds.money!=cash-charge or seller.funds.money!=net:
+            raise RuntimeError('resident closing')
+    except Exception as exc:
+        if buyer.home_zone_id!=zid:
+            def restore_seller():
+                if not seller.home_zone_id and rental_empty(zid):seller.move_into_zone(zid)
+                if not mortgage_title(seller,zid):raise RuntimeError('seller title')
+                for s in seller.sim_info_gen():s.inject_into_inactive_zone(zid)
+            def restore_tenant():
+                if m is None:return
+                if not buyer.home_zone_id and rental_empty(old):start_ep15_lease(buyer,old,owner,m,True)
+                if buyer.home_zone_id!=old or not m.is_open:raise RuntimeError('tenant address')
+                for s in buyer.sim_info_gen():s.inject_into_inactive_zone(old)
+            for undo in (restore_seller,restore_tenant,lambda:market_balance(buyer,cash),lambda:market_balance(seller,before)):
+                try:undo()
+                except Exception as failure:
+                    state['failure']='не удалось отменить сделку на аукционе #{}'.format(zid)
+                    error(failure)
+            if old and not buyer.home_zone_id:queue_evicted(buyer,old,now)
+            raise
+        # Never refund the purchase once the buyer has taken possession.
+        state['failure']='нужна проверка адреса или оплаты #{}'.format(zid)
+        error(exc)
+    note['vacated']=True
+    if loan:mortgage_open(buyer,loan,now)
+    key=str(buyer.id)
+    landlords=book.family.get('landlords',{})
+    landlords.get('search',{}).pop(key,None)
+    book.family.get('homebuy',{}).get('plans',{}).pop(key,None)
+    book.family.setdefault('resale',{}).setdefault('cooldown',{})[key]=now+28*DAY
+    previous=landlords.get('units',{}).get(str(old))
+    if previous is not None:previous['hold']=now+DAY
+    guard_effect(queue_evicted,seller,zid,now)
+    for s in seller.sim_info_gen():guard_effect(s.inject_into_inactive_zone,0)
+    for s in buyer.sim_info_gen():guard_effect(s.inject_into_inactive_zone,zid)
+    msg='семья #{} переехала в свой дом | {} | {} §'.format(key,'из аренды' if old else 'без прежнего адреса',price)
+    auction_log(now,zid,msg)
+    landlord_log(book.family.setdefault('homebuy',{}),now,zid,msg)
+    return True
+
+def building_bids(now,people,note,h,zone,value,title,excluded,multi,residential=False):
     state=book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))
     if state.get('noSales') or (not multi and state.get('noHouses')):return
+    residents={}
     def candidates():
+        lot=note['auction']
+        if residential:
+            for p,plan in auction_residents(now,people,h,zone,now>=lot['end']):
+                residents[p.sim_id]=plan
+                yield p
         for p in people:
             if not estate_live(p) or not grown(p) or pack_reserved(p):continue
             buyer=p.household
             if not buyer or buyer is h or buyer.id in excluded or buyer.funds.money<=5000:continue
+            if not buyer.home_zone_id or p.sim_id in residents:continue
             if not block_party(buyer) or not mortgage_title(buyer,buyer.home_zone_id):continue
+            if services.business_service().get_business_manager_for_zone(buyer.home_zone_id) is not None:continue
             yield p
     def terms(p,price):
+        plan=residents.get(p.sim_id)
+        if plan:return resident_terms(p.household,plan,price,zone,now)
         choice=portfolio_terms(p.household,state,price,now)
         if choice and not (multi and choice[1] and state.get('noBlockCredit')):return choice
-    return auction_round(note,now,zone,title,value,candidates(),terms)
+    return auction_round(note,now,zone,title,value,candidates(),terms,residents if residential else None)
 
 def auction_home(h,note,adult,now,people):
     zid=note['zone']
@@ -78,10 +208,14 @@ def auction_home(h,note,adult,now,people):
     desc=services.get_persistence_service().get_house_description_id(zid)
     if str(zid) in book.family.get('ep15',{}).get('buildings',{}):return False
     if not desc or value<=0 or services.get_plex_service().get_plex_zones_in_group(zid):return False
-    win=building_bids(now,people,note,h,zid,value,'дом',set(),False)
+    win=building_bids(now,people,note,h,zid,value,'дом',set(),False,residential=True)
     if not win:return False
-    price,p,(_,credit)=win
+    price,p,(choice,credit)=win
     buyer=p.household
+    if isinstance(choice,tuple):
+        if not resident_close(h,note,buyer,choice,price,credit,now):return False
+        auction_sold(now,zid,p,price,credit)
+        return True
     state=book.family['ep15']
     before=h.funds.money
     net=before+price-(note['total']-note['paid'])
@@ -159,7 +293,8 @@ def report_auctions(out,mode):
     for lot in lots:
         bids=lot['bids']
         top=max((b[0] for b in bids.values()),default=lot['floor'])
-        out('{} #{} | {} § | семей {} | закрытие в день {}'.format(
-            lot['title'],lot['zone'],top,len(bids),lot['end']//DAY+1))
+        moves=sum(key in lot.get('moves',{}) for key in bids)
+        out('{} #{} | {} § | семей {} | для проживания {} | закрытие в день {}'.format(
+            lot['title'],lot['zone'],top,len(bids),moves,lot['end']//DAY+1))
     for day,zid,msg in reversed(state.get('actions',[])[-7:]):
         out('День {} | #{} | {}'.format(day,zid,msg))
