@@ -106,7 +106,7 @@ def property_candidates(zid,owner,amount,people,daily_rent=None):
         if h is owner or h.id in seen or h.id in coowners:continue
         if str(h.id) in book.family.get('landlords',{}).get('search',{}):continue
         seen.add(h.id)
-        if awaiting_home_auction(str(h.id),now):continue
+        if str(h.id) in shared_contracts() or awaiting_home_auction(str(h.id),now):continue
         if h.funds.money<amount+1000 or getattr(h,'is_dependent_household',False):continue
         if not h.available_to_populate_zone() or home_busy(h) or not story_allow('in',p):continue
         if str(h.id) in book.family.get('adoptPending',{}):continue

@@ -57,6 +57,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # UNITS_CODE
 # LANDLORD_CODE
 # REHOUSE_CODE
+# SHARED_RENT_CODE
 # HOMEBUY_CODE
 # MORTGAGE_CODE
 # MARKET_CODE
@@ -466,7 +467,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.47 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.48 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -600,6 +601,10 @@ def install():
     @commands.Command('ts2social.homebuy',command_type=commands.CommandType.Live)
     def show_homebuy(mode:str='',_connection=None):
         report_homebuy(commands.CheatOutput(_connection),mode.lower())
+
+    @commands.Command('ts2social.shared',command_type=commands.CommandType.Live)
+    def show_shared(mode:str='',_connection=None):
+        report_shared(commands.CheatOutput(_connection),mode.lower())
 
     @commands.Command('ts2social.landlord',command_type=commands.CommandType.Live)
     def show_landlord(mode:str='',_connection=None):
@@ -744,6 +749,9 @@ try:install_rehousing()
 except Exception as exc:error(exc)
 
 try:install_estates()
+except Exception as exc:error(exc)
+
+try:install_shared_rent()
 except Exception as exc:error(exc)
 
 try:install_share_rent()

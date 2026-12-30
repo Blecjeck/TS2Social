@@ -182,6 +182,7 @@ def report_landlords(out,mode):
         book.family['stamp']=now
     active=enabled and changes_enabled and family_enabled and not state.get('paused') and not book.family.get('ep15',{}).get('paused')
     out('Управление '+('ON' if active else 'OFF')+' | выселение '+('ON' if active and not state.get('noEvictions') else 'OFF'))
+    out('Совместная аренда | договоров {}'.format(len(shared_contracts())))
     queue=state.get('search',{})
     out('После выселения ищут жильё | {}'.format(len(queue)))
     summary=state.get('addressSummary')

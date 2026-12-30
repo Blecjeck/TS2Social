@@ -35,7 +35,7 @@ def install_rehousing():
     Service.evict_tenant=observe
 
 def search_ready(h,allow_retained=False):
-    return (estate_home(h) and not getattr(h,'is_dependent_household',False) and not home_busy(h,allow_retained)
+    return (estate_home(h) and str(h.id) not in shared_contracts() and not getattr(h,'is_dependent_household',False) and not home_busy(h,allow_retained)
             and str(h.id) not in book.family.get('adoptPending',{})
             and not any(h.id in j['homes'] for j in book.family.get('housing',{}).values()))
 
@@ -204,6 +204,10 @@ def guest_family(h):
     return sorted([[p.sim_id,getattr(p,'spouse_sim_id',0) or 0] for p in h.sim_info_gen()])
 
 def save_guest_income(info,gained):
+    shared=shared_contracts().get(str(info.household_id))
+    if shared:
+        shared['cash'][int(info.sim_id in shared['second'])]+=int(gained)
+        return
     state=book.family.get('landlords',{})
     row=state.get('guests',{}).get(str(info.household_id))
     if row and info.sim_id in row['ids'] and not state.get('stay') and rehousing_enabled():
