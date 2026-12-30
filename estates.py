@@ -131,6 +131,7 @@ def estate_undo(tx,cash_only=False):
         except Exception as exc:error(exc)
     tx['payments'].clear()
     if cash_only:return
+    guard_effect(undo_block_estate,tx)
     guard_effect(asset_undo,tx)
     for p,g in reversed(tx['moves']):
         try:
@@ -201,6 +202,11 @@ def settle_estate(tx):
         tx['notes'].append('сбой передачи имущества')
         error(exc)
 
+    try:settle_block_estate(tx)
+    except Exception as exc:
+        guard_effect(undo_block_estate,tx)
+        tx['notes'].append('сбой наследования арендных зданий')
+        error(exc)
     if native_money:tx['notes'].append('деньги по завещанию TS4')
     else:
         try:distribute_cash(tx,adults)
@@ -210,6 +216,7 @@ def settle_estate(tx):
             error(exc)
 
 def record_estate(tx):
+    guard_effect(commit_block_estate,tx)
     asset_commit(tx)
     guard_effect(inherit_titles,tx)
     owner,now=tx['owner'],tx['time']
@@ -289,6 +296,6 @@ def report_estates(out,care):
         lines=[title(p)+' → '+title(g) for p,g in moves] if care else [
             ', '.join(title(i) for i in ids)+' — '+str(amount)+' §' for ids,amount in paid]
         if care=='assets':
-            lines=[title(i)+' — '+kind+(' #'+str(value) if kind in ('жильё и обстановка','второй дом') else ' ×'+str(value))
+            lines=[title(i)+' — '+kind+(' #'+str(value) if kind in ('жильё и обстановка','второй дом','многоквартирный дом') else ' ×'+str(value))
                    for i,kind,value in (extra[0] if extra else [])]
         out('День {} | {} | {}'.format(stamp//DAY+1,name,' | '.join(lines+notes) or 'без передачи'))

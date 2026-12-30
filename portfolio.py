@@ -163,6 +163,10 @@ def report_portfolio(out,mode):
     now=clock()
     if book.status not in ('new','loaded','saved'):return out('Журнал недоступен')
     state=book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))
+    if mode in ('inheriton','inheritoff'):
+        state['noInheritance']=mode=='inheritoff'
+        book.family['stamp']=now
+    out('Наследование зданий '+('OFF' if state.get('noInheritance') else 'ON'))
     if mode in ('saleson','salesoff'):
         state['noSales']=mode=='salesoff'
         book.family['stamp']=now

@@ -8,7 +8,7 @@ def block_party(h):
     if str(h.id) in book.family.get('landlords',{}).get('guests',{}):return False
     return any(grown(p) and estate_live(p) and story_allow(None,p) for p in h.sim_info_gen())
 
-def block_snapshot(row,seller):
+def block_snapshot(row,seller,inherit=False):
     from business.business_enums import BusinessType
     bs=services.business_service()
     mgr=services.household_manager()
@@ -20,16 +20,16 @@ def block_snapshot(row,seller):
         m=bs.get_business_manager_for_zone(z)
         if not m or m.business_zone_id!=z or m.business_type!=BusinessType.RENTAL_UNIT:return
         if tracker.business_managers.get(z) is not m or m.owner_household_id!=seller.id:return
-        if m.paid_rent_awaiting_transfer or getattr(m.funds,'money',0):return
+        if (m.paid_rent_awaiting_transfer and not inherit) or getattr(m.funds,'money',0):return
         tenant=mgr.get_by_home_zone_id(z)
         if bool(tenant)!=bool(m.is_open):return
         if tenant:
             if not estate_home(tenant) or tenant is seller or tenant.home_zone_id!=z:return
-            if any(p.is_instanced() for p in tenant.sim_info_gen()):return
+            if not inherit and any(p.is_instanced() for p in tenant.sim_info_gen()):return
             if not m.is_unit_occupied() or svc.get_property_owner_household_id(z)!=seller.id:return
         elif not rental_empty(z):return
         units.append((z,m,tenant,block_contract(m),m._funds))
-    if any(t for _,_,t,_,_ in units):return tracker,units
+    if inherit or any(t for _,_,t,_,_ in units):return tracker,units
 
 def block_buyer(state,people,now,price,note,seller,units):
     excluded={t.id for _,_,t,_,_ in units if t}
@@ -57,7 +57,7 @@ def block_verify(tracker,units,owner):
         if t and (t.home_zone_id!=z or rental_service()._get_property_owner_hh_id(z)!=owner):return False
     return True
 
-def block_transfer(state,row,src,units,seller,buyer,cash,now):
+def block_transfer(state,row,src,units,seller,buyer,cash,now,inherit=False):
     from business.business_enums import BusinessType
     bs=services.business_service()
     svc=rental_service()
@@ -67,7 +67,8 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now):
     if any(z in dst.business_managers for z,_,_,_,_ in units):return False
     if not all(callable(getattr(svc,k,None)) for k in ('_remove_tenant','_add_tenant','_apply_relationship_between_households')):return False
     before=seller.funds.money,buyer.funds.money
-    if before[0]+cash>seller.funds.MAX_FUNDS or before[1]-cash<5000:return False
+    if inherit and cash:return False
+    if not inherit and (before[0]+cash>seller.funds.MAX_FUNDS or before[1]-cash<5000):return False
     touched=[]
     try:
         if cash and not property_payment(buyer,seller,cash):return False
@@ -113,7 +114,8 @@ def block_transfer(state,row,src,units,seller,buyer,cash,now):
             state['failure']='не подтверждён откат продажи здания #{}'.format(row['units'][0])
         raise
     # Keep the original finance object, including arrears, start date and next due date.
-    row.update(owner=buyer.id,acquired=now,lastSale=now)
+    row.update(owner=buyer.id,acquired=now)
+    if not inherit:row['lastSale']=now
     for z,m,t,_,_ in units:
         entry=book.family.get('landlords',{}).get('units',{}).get(str(z))
         if entry and entry.get('owner')==seller.id:entry['owner']=buyer.id

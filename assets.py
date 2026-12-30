@@ -131,7 +131,15 @@ def settle_assets(tx,native_care):
     residents=[p for p in heirs if grown(p) and p.household is src]
     rented=(str(src.home_zone_id) in book.family.get('properties',{}) or
             unit_reserved(src.home_zone_id))
-    if not members and not native_care and not rented and not managers and not business:
+    # If the only business is a transferable apartment block, an heir
+    # can keep their own home instead of joining the original household.
+    market=book.family.get('ep15',{})
+    blocks={z for r in market.get('buildings',{}).values() if r['owner']==src.id
+            and len(r['units'])>1 and not r.get('layoutBlocked') for z in r['units']}
+    portable=(blocks and not market.get('noInheritance') and not market.get('failure')
+              and all(getattr(m,'business_zone_id',0) in blocks for m in managers.values())
+              and any(grown(p) and p.household.home_zone_id and p.household.home_zone_id not in blocks for p in heirs))
+    if not members and not native_care and not rented and (not managers or portable) and not business:
         secondary_home(tx,heirs)
     if not members and not native_care and not rented and not tx.get('property'):
         for p in heirs:
