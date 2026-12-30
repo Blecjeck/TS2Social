@@ -396,6 +396,7 @@ def background_tick(handle):
         guard_effect(process_unhoused,now,people)
         guard_effect(process_rehousing,now)
         guard_effect(process_guest_moves,now)
+        guard_effect(process_shared_exits,now)
         guard_effect(process_shared,now,people)
         guard_effect(process_address_search,now,people)
         guard_effect(process_rentals,now,people)

@@ -34,8 +34,8 @@ def install_rehousing():
         return result
     Service.evict_tenant=observe
 
-def search_ready(h,allow_retained=False):
-    return (estate_home(h) and str(h.id) not in shared_contracts() and not getattr(h,'is_dependent_household',False) and not home_busy(h,allow_retained)
+def search_ready(h,allow_retained=False,allow_shared=False):
+    return (estate_home(h) and (allow_shared or str(h.id) not in shared_contracts()) and not getattr(h,'is_dependent_household',False) and not home_busy(h,allow_retained)
             and str(h.id) not in book.family.get('adoptPending',{})
             and not any(h.id in j['homes'] for j in book.family.get('housing',{}).values()))
 
@@ -251,11 +251,14 @@ def guest_move(h,row,flats):
     return 'нет квартиры до {} §/день'.format(limit)
 
 def guest_vacant_home(h,row,offers,now):
-    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
     if book.family.get('homebuy',{}).get('paused'):return False
     candidate=guest_bid_plan(h,row,None,now)
     if not candidate:return False
-    budget=candidate[1][2]
+    return split_vacant_home(h,candidate[1][2],offers,now)
+
+def split_vacant_home(h,budget,offers,now):
+    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    if book.family.get('homebuy',{}).get('paused'):return False
     size=sum(p.is_human for p in budget['guests'])
     if not offers:
         buildings=book.family.get('ep15',{}).get('buildings',{})
@@ -278,6 +281,7 @@ def guest_vacant_home(h,row,offers,now):
                 raise RuntimeError('guest home title or balance')
             if loan:mortgage_open(dst,loan,now)
             return True
+        if budget.get('neighbor'):return shared_move(h,budget,zid,price,loan,now,buy)
         return guest_purchase(h,budget,zid,price,loan,now,buy)
     return False
 

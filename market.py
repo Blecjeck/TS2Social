@@ -26,7 +26,12 @@ def market_buyers(now,auction=False,require_grace=True):
             if budget['saved']>0:yield h,m,owner,budget,sum(p.is_human for p in people)
 
     landlords=book.family.get('landlords',{})
-    if auction or landlords.get('stay'):return
+    if auction:return
+    for key in list(shared_contracts()):
+        host=mgr.get(int(key))
+        for plan in shared_exit_plans(host,now):
+            if plan['saved']:yield host,None,None,plan,sum(p.is_human for p in plan['guests'])
+    if landlords.get('stay'):return
     for key,row in list(landlords.get('guests',{}).items()):
         if awaiting_home_auction(key,now):continue
         host=mgr.get(int(key))
@@ -43,7 +48,10 @@ def market_negotiate(seller,listing,buyers,beds,minimum,now):
     for buyer,m,owner,budget,size in buyers:
         if size>beds or buyer is seller or owner is seller:continue
         guest='guests' in budget
-        if guest:
+        if budget.get('neighbor'):
+            if str(buyer.id) not in shared_contracts() or buyer.home_zone_id!=budget['old'][0]:continue
+            if buyer.funds.money!=budget['remaining']+budget['amount']:continue
+        elif guest:
             row=book.family.get('landlords',{}).get('guests',{}).get(str(buyer.id))
             if not row or budget['old']!=[buyer.home_zone_id,sorted(row['ids'])]:continue
             if budget['amount']>min(row['saved'],buyer.funds.money-row['reserve']):continue
@@ -94,6 +102,7 @@ def market_close(seller,listing,bid,offer,debt,state,now,link=None):
             personal=dict(old=0,reserve=budget['reserve'],fromHost=buyer.id)
             own_bid=(rank,dst,None,None,personal,loan,first,counter)
             return market_close(seller,listing,own_bid,offer,debt,state,now,link)
+        if budget.get('neighbor'):return shared_move(buyer,budget,target,price,loan,now,close)
         return guest_purchase(buyer,budget,target,price,loan,now,close,seller)
     no_lease='fromHost' in budget or budget.get('unhoused')
     charge=loan['down'] if loan else price

@@ -165,6 +165,146 @@ def process_shared(now,people):
                     break
             if joined:break
 
+def shared_lease_valid(h,row):
+    zid=row['zone']
+    if not h or h.home_zone_id!=zid or zid==services.current_zone_id():return False
+    if services.household_manager().get_by_home_zone_id(zid) is not h:return False
+    m=services.business_service().get_business_manager_for_zone(zid)
+    return bool(m and m.is_open and m.is_unit_occupied() and m.rent and 0<m.rent<4294967295
+                and not m.due_rent and not m.overdue_rent and not m.paid_rent_awaiting_transfer
+                and rental_service().get_property_owner_household_id(zid)==m.owner_household_id)
+
+def shared_exit_plans(h,now):
+    if not h or not rehousing_enabled() or rental_service() is None:return
+    key=str(h.id)
+    row=shared_contracts().get(key)
+    if not row or now<max(row['since']+7*DAY,row.get('retryMove',0)) or row.get('blocked'):return
+    if book.family['landlords'].get('noExit') or not search_ready(h,allow_shared=True):return
+    if guest_family(h)!=row['family'] or not shared_lease_valid(h,row):return
+    if any(r.get('layoutBlocked') and row['zone'] in r['units'] for r in unit_records()):return
+    if key in book.family.get('mortgage',{}).get('loans',{}) or any(buyout_notes(h)):return
+    if any(h in share_homes(r).values() for r in unit_records()):return
+    unit=services.business_service().get_business_manager_for_zone(row['zone'])
+    if not unit_owner_ready(services.household_manager().get(unit.owner_household_id)):return
+    rent=int(unit.rent)
+    cash=shared_balance(row,h.funds.money)
+    members=list(h.sim_info_gen())
+    groups=([p for p in members if p.sim_id not in row['second']],
+            [p for p in members if p.sim_id in row['second']])
+    # Either original group can leave. The other keeps the same lease.
+    for i in sorted((0,1),key=lambda j:-cash[j]):
+        if cash[1-i]<1000+14*rent or cash[i]<=1000:continue
+        group=groups[i]
+        if not any(grown(p) and estate_live(p) for p in groups[1-i]):continue
+        adult=next((p for p in group if grown(p) and estate_live(p) and not move_permission(p,None,True)),None)
+        if not adult:continue
+        group.sort(key=lambda p:p is not adult)
+        yield dict(neighbor=True,old=[row['zone'],sorted(p.sim_id for p in group)],
+                   guests=group,amount=cash[i],saved=max(0,cash[i]-5000),reserve=5000,
+                   remaining=cash[1-i],name=row['names'][i])
+
+def shared_move(h,plan,zid,price,loan,now,close,renting=False):
+    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    key=str(h.id)
+    current=next((p for p in shared_exit_plans(h,now) if p['old']==plan['old']),None)
+    if not current or current['amount']!=plan['amount']:return False
+    row=shared_contracts()[key]
+    group=current['guests']
+    amount=current['amount']
+    before=h.funds.money
+    beds=Lots.get_household_templates_and_bed_data(zid)
+    if not beds or not beds[0] or beds[0]<sum(p.is_human for p in group):return False
+    if renting:
+        if amount<1000+14*price:return False
+    else:
+        if book.family.get('homebuy',{}).get('paused') or book.family.get('resale',{}).get('failure'):return False
+        if loan:
+            if loan!=mortgage_offer(None,None,price,current,zid,now):return False
+        elif price>current['saved']:return False
+    def commit(dst):
+        if h.funds.money!=current['remaining'] or dst.funds.money!=amount or not shared_lease_valid(h,row):
+            raise RuntimeError('shared balance or lease changed')
+        if sorted(p.sim_id for p in dst.sim_info_gen())!=current['old'][1]:raise RuntimeError('shared group changed')
+        if not story_allow('in',group[0]) or (Lots.get_household_weight(dst,*beds) or 0)<=0:
+            raise ValueError('household cannot move')
+        if not close(dst) or dst.home_zone_id!=zid:raise RuntimeError('move not confirmed')
+        if not shared_lease_valid(h,row) or h.funds.money!=current['remaining']:
+            raise RuntimeError('original lease changed')
+    try:
+        relocate(group,None,amount,True,lease=commit)
+    except Exception as exc:
+        dst=group[0].household
+        if not dst or dst is h or dst.home_zone_id!=zid:
+            if guest_family(h)!=row['family'] or h.funds.money!=before or not shared_lease_valid(h,row):
+                row['blocked']=True
+                book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))['failure']='проверьте раздел семьи #{}'.format(key)
+                raise
+            row['retryMove']=now+DAY
+            row['status']='переезд отменён | '+type(exc).__name__
+            return False
+        if loan and str(dst.id) not in book.family.get('mortgage',{}).get('loans',{}):mortgage_open(dst,loan,now)
+        book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))['failure']='проверьте заселение #{}'.format(zid)
+        error(exc)
+    dst=group[0].household
+    shared_contracts().pop(key,None)
+    book.family['stamp']=now
+    for p in group:guard_effect(p.inject_into_inactive_zone,zid)
+    if renting:
+        detail='аренда {} §/день'.format(price)
+    else:
+        book.family.setdefault('resale',{}).setdefault('cooldown',{})[str(dst.id)]=now+28*DAY
+        detail='дом {} § | {}'.format(price,'ипотека {} §/нед.'.format(loan['weekly']) if loan else 'без кредита')
+    msg='{} от соседей #{} | семья #{} | {} | осталось соседям {} §'.format(
+        current['name'],key,dst.id,detail,current['remaining'])
+    state=book.family['landlords']
+    landlord_log(state,now,zid,msg)
+    state['lastExit']=msg
+    if not renting:landlord_log(book.family.setdefault('homebuy',{}),now,zid,msg)
+    return True
+
+def process_shared_exits(now):
+    if not rehousing_enabled() or rental_service() is None:return
+    stories=services.get_story_progression_service()
+    if not stories or not stories.story_progression_enabled:return
+    state=book.family.get('landlords',{})
+    if state.get('noExit'):return
+    flats=None
+    offers=[]
+    for key,row in list(shared_contracts().items()):
+        if now<max(row.get('exitNext',row['since']+7*DAY),row.get('retryMove',0)):continue
+        row['exitNext']=now+DAY
+        book.family['stamp']=now
+        try:
+            h=services.household_manager().get(int(key))
+            plans=list(shared_exit_plans(h,now))
+            row['status']='нет подходящего жилья' if plans else 'ожидание расчёта или разрешения на переезд'
+            if not plans and h and shared_lease_valid(h,row):
+                unit=services.business_service().get_business_manager_for_zone(row['zone'])
+                minimum=1000+14*int(unit.rent)
+                if max(shared_balance(row,h.funds.money))<minimum:
+                    row['status']='чтобы остаться в квартире, одной семье нужно {} §'.format(minimum)
+            for plan in plans:
+                if plan['saved'] and split_vacant_home(h,plan,offers,now):break
+            if not plans or key not in shared_contracts() or now<row.get('retryMove',0):continue
+            if flats is None:flats=sorted(search_flats(now,state),key=lambda x:x[:2])
+            for plan in plans:
+                for flat in flats:
+                    if now<row.get('retryMove',0):break
+                    rent,zid,owner,m=flat
+                    if 1000+14*rent>plan['amount']:break
+                    if zid==row['zone'] or m.is_open or not rental_empty(zid):continue
+                    def sign(dst):
+                        if not unit_owner_ready(owner) or m.owner_household_id!=owner.id:return False
+                        if m.rent!=rent or m.is_open or m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer:return False
+                        if not rental_empty(zid) or services.business_service().get_business_manager_for_zone(zid) is not m:return False
+                        start_ep15_lease(dst,zid,owner,m,True)
+                        return True
+                    if shared_move(h,plan,zid,rent,None,now,sign,renting=True):break
+                if key not in shared_contracts():break
+        except Exception as exc:
+            row['status']='ошибка '+type(exc).__name__
+            error(exc)
+
 def report_shared(out,mode):
     now=clock()
     if book.status not in ('new','saved','loaded') or book.session is not services.sim_info_manager():return out('Журнал недоступен')
@@ -172,6 +312,11 @@ def report_shared(out,mode):
     if mode in ('on','off'):
         state['noShared']=mode=='off'
         book.family['stamp']=now
+    if mode in ('moveon','moveoff'):
+        state['noExit']=mode=='moveoff'
+        book.family['stamp']=now
+    out('Самостоятельный выезд '+('OFF' if state.get('noExit') else 'ON'))
+    if state.get('lastExit'):out(state['lastExit'])
     rows=shared_contracts()
     out('Совместная аренда {} | договоров {}'.format('OFF' if state.get('noShared') else 'ON',len(rows)))
     for key,row in list(rows.items())[:8]:
@@ -182,3 +327,4 @@ def report_shared(out,mode):
         rate=int(m.rent) if m and m.is_open and m.rent else row['rent']
         out('#{} | {} и {} | по {} §/нед. | уплачено {} и {} § | остатки {} и {} §'.format(
             row['zone'],row['names'][0],row['names'][1],rate*7/2,row['paid'][0],row['paid'][1],x,y))
+        out(row.get('status','первая неделя совместной аренды'))
