@@ -142,6 +142,7 @@ def landlord_unit(m,now,state):
     landlord_repair(m,owner,tenant,zid,now,state,row)
     if zid!=services.current_zone_id() and not debt:
         landlord_price(m,zid,now,state,row,tenant)
+    if tenant:solo_search(tenant,m,now,state)
 
 def manage_rentals(now):
     if not (enabled and changes_enabled and family_enabled and rental_service() is not None):return

@@ -159,14 +159,34 @@ def shared_join(a,b,flat,beds,now,state,existing=False):
             row['family']=guest_family(host)
             state.setdefault('shared',{})[key]=row
             if existing:
-                state['vacancies'].pop(key,None)
-                state['lastRefill']='квартира #{} | {} и {} | по {} §/нед.'.format(zid,*row['names'],rent*7/2)
-                landlord_log(state,now,zid,'новые соседи | '+state['lastRefill'])
+                request=state['vacancies'].pop(key,{})
+                field='lastSolo' if request.get('solo') else 'lastRefill'
+                state[field]='квартира #{} | {} и {} | по {} §/нед.'.format(zid,*row['names'],rent*7/2)
+                landlord_log(state,now,zid,'новые соседи | '+state[field])
             for k in (key,other):
                 state.get('search',{}).pop(k,None)
                 book.family.get('homebuy',{}).get('plans',{}).pop(k,None)
             landlord_log(state,now,zid,'{} и {} | совместная аренда {} §/день'.format(*row['names'],rent))
     return key in shared_contracts()
+
+# Discover existing leases as part of the daily landlord pass, including
+# apartments rented before the mod was installed. Pets stay with their owner.
+def solo_search(h,m,now,state):
+    from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    key=str(h.id)
+    if state.get('noShared') or state.get('noSolo'):return
+    if key in shared_contracts() or key in state.get('guests',{}) or key in state.get('vacancies',{}):return
+    zid=m.business_zone_id
+    if h.home_zone_id!=zid or zid==services.current_zone_id() or h.free_slot_count<1:return
+    if sum(p.is_human for p in h.sim_info_gen())!=1:return
+    if not m.rent or not 0<m.rent<4294967295 or not search_ready(h):return
+    if key in book.family.get('mortgage',{}).get('loans',{}) or awaiting_home_auction(key,now):return
+    if any(h in share_homes(r).values() for r in unit_records()) or any(buyout_notes(h)):return
+    beds=Lots.get_household_templates_and_bed_data(zid)
+    if not beds or not beds[0] or beds[0]<2:return
+    state.setdefault('vacancies',{})[key]=dict(solo=True,zone=zid,family=guest_family(h),
+        departed=[],since=now,next=now,status='поиск соседа')
+    book.family['stamp']=now
 
 def replacement_candidates(host,adult,row,people,now,state,spaces,rent):
     excluded=set(row['departed'])
@@ -201,7 +221,8 @@ def refill_shared(now,people):
     stories=services.get_story_progression_service()
     if not stories or not stories.story_progression_enabled:return
     mgr=services.household_manager()
-    for key,row in sorted(waiting.items(),key=lambda pair:pair[1]['since']):
+    applicants=None
+    for key,row in sorted(waiting.items(),key=lambda pair:(bool(pair[1].get('solo')),pair[1]['since'])):
         try:
             h=mgr.get(int(key))
             zid=row['zone']
@@ -210,7 +231,8 @@ def refill_shared(now,people):
                 waiting.pop(key,None)
                 book.family['stamp']=now
                 continue
-            if state.get('noShared') or state.get('noRefill') or now<row['next']:continue
+            paused=state.get('noSolo') if row.get('solo') else state.get('noRefill')
+            if state.get('noShared') or paused or now<row['next']:continue
             if not estate_home(h):
                 waiting.pop(key,None)
                 book.family['stamp']=now
@@ -219,6 +241,12 @@ def refill_shared(now,people):
             row['next']=now+DAY
             row['status']='ожидание расчёта по аренде или разрешения на переезд'
             if not search_ready(h) or awaiting_home_auction(key,now):continue
+            if row.get('solo'):
+                purchase=book.family.get('homebuy',{})
+                plan=purchase.get('plans',{}).get(key,{})
+                if not purchase.get('paused') and plan.get('old')==zid and plan.get('ready'):
+                    row['status']='ожидание покупки собственного дома'
+                    continue
             if key in book.family.get('mortgage',{}).get('loans',{}):continue
             if any(h in share_homes(r).values() for r in unit_records()) or any(buyout_notes(h)):continue
             if any(r.get('layoutBlocked') and zid in r['units'] for r in unit_records()):continue
@@ -239,7 +267,9 @@ def refill_shared(now,people):
                 row['status']='нет места для подселения'
                 continue
             row['status']='нет подходящих кандидатов'
-            for p in replacement_candidates(h,adult,row,people,now,state,spaces,rent):
+            if applicants is None:
+                applicants=[p for p in people if p and p.household and not p.household.home_zone_id and grown(p)]
+            for p in replacement_candidates(h,adult,row,applicants,now,state,spaces,rent):
                 if shared_join(adult,p,(rent,zid,owner,unit),beds,now,state,existing=True):break
         except Exception as exc:
             row['status']='подселение не подтверждено | '+type(exc).__name__
@@ -462,10 +492,17 @@ def report_shared(out,mode):
     if mode in ('refillon','refilloff'):
         state['noRefill']=mode=='refilloff'
         book.family['stamp']=now
+    if mode in ('soloon','solooff'):
+        state['noSolo']=mode=='solooff'
+        book.family['stamp']=now
     waiting=state.get('vacancies',{})
-    out('Поиск замены {} | ждут {}'.format('OFF' if state.get('noShared') or state.get('noRefill') else 'ON',len(waiting)))
+    solo=sum(bool(row.get('solo')) for row in waiting.values())
+    out('Поиск для одиночек {} | ждут {}'.format('OFF' if state.get('noShared') or state.get('noSolo') else 'ON',solo))
+    if state.get('lastSolo'):out('Подселение к одиночке | '+state['lastSolo'])
+    out('Поиск замены {} | ждут {}'.format('OFF' if state.get('noShared') or state.get('noRefill') else 'ON',len(waiting)-solo))
     for key,row in list(waiting.items())[:4]:
-        out('Квартира #{} | семья #{} | {}'.format(row['zone'],key,row['status']))
+        kind='одиночка' if row.get('solo') else 'замена'
+        out('Квартира #{} | {} #{} | {}'.format(row['zone'],kind,key,row['status']))
     if state.get('lastRefill'):out('Последнее подселение | '+state['lastRefill'])
     if mode in ('moveon','moveoff'):
         state['noExit']=mode=='moveoff'
