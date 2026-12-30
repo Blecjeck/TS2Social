@@ -29,6 +29,7 @@ src=src.replace('# MARKET_CODE',open('market.py',encoding='utf-8').read())
 src=src.replace('# OWNERS_CODE',open('owners.py',encoding='utf-8').read())
 src=src.replace('# DIRECT_CODE',open('direct.py',encoding='utf-8').read())
 src=src.replace('# PORTFOLIO_CODE',open('portfolio.py',encoding='utf-8').read())
+src=src.replace('# BLOCK_SALES_CODE',open('block_sales.py',encoding='utf-8').read())
 code=compile(src,'ts2social.py','exec')
 N=types.SimpleNamespace
 class Bills22:

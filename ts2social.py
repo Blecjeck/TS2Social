@@ -63,6 +63,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # OWNERS_CODE
 # DIRECT_CODE
 # PORTFOLIO_CODE
+# BLOCK_SALES_CODE
 # RESALE_CODE
 EXTRA_TRAITS={
     'nice':'familyoriented familysim loyal cheerful doglover catlover animalenthusiast generous lovebug',
@@ -460,7 +461,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.35 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.36 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))

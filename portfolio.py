@@ -3,7 +3,7 @@ def portfolio_due(note,now):
     weeks=max(0,(now-note['start'])//(7*DAY))
     return max(0,min(note['total'],weeks*note['weekly'])-note['paid'])
 
-def portfolio_terms(h,state,price,now):
+def portfolio_terms(h,state,price,now,assume=None):
     key=str(h.id)
     mortgage=book.family.get('mortgage',{})
     primary=mortgage.get('loans',{}).get(key)
@@ -24,6 +24,11 @@ def portfolio_terms(h,state,price,now):
             weekly+=note['weekly']
     # Keep two instalments of every loan in addition to living expenses.
     available=h.funds.money-5000-2*weekly
+    if assume is not None:
+        if mortgage.get('paused') and assume:return
+        reserve=2*assume['weekly']+portfolio_due(assume,now) if assume else 0
+        if available>=price+reserve:return len(owned),None
+        return
     if available>=price:return len(owned),None
     if mortgage.get('paused') or state.get('noFinance') or available<=0:return
     down=(price+3)//4
@@ -158,6 +163,10 @@ def report_portfolio(out,mode):
     now=clock()
     if book.status not in ('new','loaded','saved'):return out('Журнал недоступен')
     state=book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))
+    if mode in ('saleson','salesoff'):
+        state['noSales']=mode=='salesoff'
+        book.family['stamp']=now
+    out('Продажа зданий с жильцами '+('OFF' if state.get('noSales') else 'ON'))
     if mode in ('blockson','blocksoff'):
         state['noBlockCredit']=mode=='blocksoff'
         book.family['stamp']=now
