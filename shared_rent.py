@@ -1,12 +1,39 @@
-# One native EP15 lease, two original groups. Never take a second payment.
+# One native EP15 lease, multiple original groups. Never take a second payment.
 def shared_contracts():
     return book.family.get('landlords',{}).get('shared',{})
 
+def shared_groups(row):
+    if 'groups' not in row:
+        second=set(row['second'])
+        row['groups']=[[sid for sid,_ in row['family'] if sid not in second],list(row.pop('second'))]
+    if 'joined' not in row:
+        row['joined']=[row['since']]*len(row['groups'])
+    return row['groups']
+
+def shared_parts(amount,count,turn=0):
+    base,extra=divmod(amount,count)
+    return [base+int((i-turn)%count<extra) for i in range(count)]
+
 def shared_balance(row,total):
-    # Unknown changes to the household wallet are common income/expenses.
-    delta=total-sum(row['cash'])
-    left=max(0,min(total,row['cash'][0]+delta//2))
-    return left,total-left
+    # Spread ordinary spending evenly. Never distribute more than the real wallet.
+    balances=list(row['cash'])
+    active=list(range(len(balances)))
+    while active:
+        delta=shared_parts(total-sum(balances),len(active),row.get('odd',0))
+        for i,part in zip(active,delta):balances[i]=max(0,balances[i]+part)
+        if sum(balances)==total:break
+        active=[i for i in active if balances[i]]
+    return balances
+
+def shared_keep(row,indices,total,family):
+    shared_groups(row)
+    for field in ('groups','cash','paid','names','joined'):
+        row[field]=[row[field][i] for i in indices]
+    row['cash']=shared_balance(row,total)
+    row['family']=family
+    row['since']=min(row['joined'])
+    row['odd']%=len(indices)
+    for field in ('prior','status','retryMove','allocation'):row.pop(field,None)
 
 def shared_payment(m,amount):
     if not amount or book.session is not services.sim_info_manager() or book.status not in ('new','saved','loaded'):return
@@ -14,19 +41,19 @@ def shared_payment(m,amount):
     if not estate_home(h):return
     row=shared_contracts().get(str(h.id))
     if not row or row['zone']!=m.business_zone_id or guest_family(h)!=row['family']:return
-    # Only the continuing tenant covers days billed before the new arrival.
-    prior=min(amount,row.get('prior',0))
-    row['prior']=row.get('prior',0)-prior
-    left=prior+(amount-prior)//2
-    if (amount-prior)%2:
-        left+=row['odd']
-        row['odd']=1-row['odd']
-    for i,part in enumerate((left,amount-left)):
+    count=len(shared_groups(row))
+    parts=row.pop('allocation',None)
+    if not parts or len(parts)!=count or sum(parts)!=amount:
+        prior=min(amount,row.pop('prior',0))
+        parts=shared_parts(amount-prior,count,row['odd'])
+        parts[0]+=prior
+    row['odd']=(row['odd']+amount)%count
+    for i,part in enumerate(parts):
         row['paid'][i]+=part
         row['cash'][i]-=part
     now=int(services.time_service().sim_now.absolute_minutes())
     book.family['stamp']=now
-    landlord_log(book.family['landlords'],now,row['zone'],'совместная аренда | платёж {} § = {} + {} §'.format(amount,left,amount-left))
+    landlord_log(book.family['landlords'],now,row['zone'],'совместная аренда | {} § = {}'.format(amount,' + '.join(map(str,parts))))
 
 def install_shared_rent():
     from multi_unit.rental_unit_manager import RentalUnitManager as Unit
@@ -40,8 +67,15 @@ def install_shared_rent():
                 row=shared_contracts().get(str(h.id)) if h else None
                 if row and row.get('firstBill') and row['zone']==m.business_zone_id and m.due_rent:
                     now=int(services.time_service().sim_now.absolute_minutes())
-                    days=max(0,now//DAY-row['since']//DAY)
-                    row['prior']=max(0,int(m.due_rent)-days*int(m.rent))
+                    groups=shared_groups(row)
+                    total=int(m.due_rent)
+                    parts=[0]*len(groups)
+                    # Split each interval among the groups already resident then.
+                    edges=sorted(set([0,total]+[min(total,max(0,now//DAY-t//DAY)*int(m.rent)) for t in row['joined']]))
+                    for lo,hi in zip(edges,edges[1:]):
+                        live=[i for i,t in enumerate(row['joined']) if (now//DAY-t//DAY)*int(m.rent)>=hi] or [0]
+                        for i,v in zip(live,shared_parts(hi-lo,len(live),row['odd']+lo)):parts[i]+=v
+                    row['allocation']=parts
                     row.pop('firstBill',None)
                     book.family['stamp']=now
             except Exception as exc:error(exc)
@@ -64,12 +98,12 @@ def install_shared_rent():
 
 def shared_vacancy(h,row,now):
     if not estate_home(h) or h.home_zone_id!=row['zone']:return
-    # Recognize only one intact original group remaining at the same address.
-    second=set(row['second'])
+    groups=shared_groups(row)
     original={sid for sid,spouse in row['family']}
     family=guest_family(h)
     ids={sid for sid,spouse in family}
-    if not ids or ids not in (second,original-second):return
+    keep=[i for i,g in enumerate(groups) if set(g)<=ids]
+    if not keep or ids!={sid for i in keep for sid in groups[i]}:return
     if family!=[pair for pair in row['family'] if pair[0] in ids]:return
     departed=original-ids
     if not departed:return
@@ -77,6 +111,12 @@ def shared_vacancy(h,row,now):
         p=estate_person(sid)
         if not p or getattr(p,'is_dead',False) or p.household_id==h.id:return
     state=book.family.setdefault('landlords',{})
+    if len(keep)>1:
+        shared_keep(row,keep,h.funds.money,family)
+        row.update(exitNext=now+DAY,expandNext=now+DAY,departed=sorted(departed))
+        state.setdefault('shared',{})[str(h.id)]=row
+        book.family['stamp']=now
+        return
     state.setdefault('vacancies',{})[str(h.id)]=dict(zone=h.home_zone_id,family=family,
         departed=sorted(departed),since=now,next=now+DAY,status='поиск со следующего дня')
     book.family['stamp']=now
@@ -95,79 +135,160 @@ def review_shared(now):
                 withdraw_shared_bids(key)
                 book.family['stamp']=now
                 if h:shared_vacancy(h,row,now)
-                if key not in book.family['landlords'].get('vacancies',{}):
+                if key not in contracts and key not in book.family['landlords'].get('vacancies',{}):
                     landlord_log(book.family['landlords'],now,row['zone'],'состав или адрес изменился, раздел отменён')
                 continue
             if h.home_zone_id or not estate_home(h) or home_busy(h):continue
-            group=[p for p in h.sim_info_gen() if p.sim_id in row['second']]
+            groups=shared_groups(row)
+            group=[p for p in h.sim_info_gen() if p.sim_id in groups[-1]]
             adult=next((p for p in group if grown(p) and estate_live(p)),None)
             if not adult or move_permission(adult,None,True):continue
             if not any(grown(p) and estate_live(p) for p in h.sim_info_gen() if p not in group):continue
             if any(h.id in job['homes'] for job in book.family.get('housing',{}).values()):continue
             group.sort(key=lambda p:p is not adult)
-            left,right=shared_balance(row,h.funds.money)
+            row['cash']=shared_balance(row,h.funds.money)
+            right=row['cash'][-1]
+            left=h.funds.money-right
             # Do not let relocate allocate a free house after an eviction.
             relocate(group,None,right,True,lease=lambda dst:None)
-            del contracts[key]
+            if len(groups)>2:
+                shared_keep(row,range(len(groups)-1),left,guest_family(h))
+            else:del contracts[key]
             withdraw_shared_bids(key)
             queue_evicted(h,row['zone'],now)
             queue_evicted(adult.household,row['zone'],now)
             landlord_log(book.family['landlords'],now,row['zone'],'после выезда разъехались | остатки {} и {} §'.format(left,right))
         except Exception as exc:error(exc)
 
-def shared_join(a,b,flat,beds,now,state,existing=False):
+def shared_minimum(rent,n):
+    return 1000+(14*rent+n-1)//n
+
+def shared_match(host,candidates,rent,spaces,existing=None):
+    h=host.household
+    base=shared_balance(existing,h.funds.money) if existing else [h.funds.money]
+    residents=[p for p in h.sim_info_gen() if grown(p)]
+    # Try a full apartment first. A family is never divided to fit a bed.
+    maximum=min(spaces,h.free_slot_count,len(candidates))
+    for extra in range(maximum,0,-1):
+        minimum=shared_minimum(rent,len(base)+extra)
+        if min(base)<minimum:break
+        beds,slots,total=spaces,h.free_slot_count,h.funds.money
+        chosen=[]
+        for p in candidates:
+            src=p.household
+            if src is h or src.home_zone_id or src.funds.money<minimum:continue
+            if total+src.funds.money>h.funds.MAX_FUNDS:continue
+            people=list(src.sim_info_gen())
+            size=sum(q.is_human for q in people)
+            if size>beds or len(people)>slots or not empty_inventory(src):continue
+            if any(min(p.relationship_tracker.get_relationship_score(q.sim_id) or 0,
+                       q.relationship_tracker.get_relationship_score(p.sim_id) or 0)<0 for q in residents+chosen):continue
+            chosen.append(p)
+            total+=src.funds.money
+            beds-=size
+            slots-=len(people)
+            if len(chosen)==extra:return chosen
+    return []
+
+def shared_join(a,others,flat,beds,now,state,existing=False):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
+    from sims.household_enums import HouseholdChangeOrigin
+    from sims.funds import transfer_funds
     rent,zid,owner,m=flat
-    host,src=a.household,b.household
-    first,second=list(host.sim_info_gen()),list(src.sim_info_gen())
-    if host.free_slot_count<len(second) or not empty_inventory(src):return False
-    if (host.home_zone_id or 0)!=(zid if existing else 0):return False
-    if src.home_zone_id or not search_ready(host) or not search_ready(src):return False
-    if not story_allow('out',b) or not story_allow('in',a):return False
-    cash=[host.funds.money,src.funds.money]
-    if sum(cash)>host.funds.MAX_FUNDS:return False
-    key,other=str(host.id),str(src.id)
-    row=dict(zone=zid,rent=rent,second=[p.sim_id for p in second],cash=cash,paid=[0,0],odd=0,
-             names=[display_name(a),display_name(b)],since=now)
-    validated=False
-    def sign(dst):
-        nonlocal validated
-        if existing:
-            if not shared_lease_valid(dst,row) or m.rent!=rent or m.owner_household_id!=owner.id:
-                raise RuntimeError('existing lease changed')
-            if services.business_service().get_business_manager_for_zone(zid) is not m or not unit_owner_ready(owner):
-                raise RuntimeError('existing owner changed')
-            if sorted(s.sim_id for s in dst.sim_info_gen())!=sorted(s.sim_id for s in first+second):
-                raise RuntimeError('replacement group changed')
-            validated=True
-            return
-        if not story_allow('in',a) or not dst.available_to_populate_zone() or (Lots.get_household_weight(dst,*beds) or 0)<=0:
-            raise ValueError('shared household cannot move')
-        if not rental_empty(zid) or m.is_open or m.rent!=rent or m.owner_household_id!=owner.id:
-            raise RuntimeError('shared unit changed')
-        if m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer:raise RuntimeError('rent pending')
-        if services.business_service().get_business_manager_for_zone(zid) is not m or not unit_owner_ready(owner):
-            raise RuntimeError('shared owner changed')
-        start_ep15_lease(dst,zid,owner,m,True)
+    host=a.household
+    key=str(host.id)
+    old=shared_contracts().get(key)
+    if not others or (host.home_zone_id or 0)!=(zid if existing else 0):return False
+    if not search_ready(host,allow_shared=bool(old)) or not story_allow('in',a):return False
+    if old and (any(buyout_notes(host)) or any(host in share_homes(r).values() for r in unit_records())):return False
+    if old and (not existing or guest_family(host)!=old['family'] or shared_leader(key,now)):return False
+    first=list(host.sim_info_gen())
+    sources=[(p.household,list(p.household.sim_info_gen()),p.household.funds.money) for p in others]
+    if len({src.id for src,_,_ in sources})!=len(sources):return False
+    if any(src is host or src.home_zone_id or not search_ready(src) or not empty_inventory(src) for src,_,_ in sources):return False
+    if any(not story_allow('out',p) or not story_allow('in',p) for p in others):return False
+    incoming=[p for _,members,_ in sources for p in members]
+    if len(incoming)>host.free_slot_count or sum(p.is_human for p in first+incoming)>beds[0]:return False
+    before=host.funds.money
+    if old:
+        groups=list(shared_groups(old))
+        cash=shared_balance(old,before)
+        names=list(old['names'])
+        paid=list(old['paid'])
+        joined=list(old['joined'])
+    else:
+        groups=[[p.sim_id for p in first]]
+        cash,names,paid,joined=[before],[display_name(a)],[0],[now]
+    for adult,(src,members,amount) in zip(others,sources):
+        groups.append([p.sim_id for p in members])
+        cash.append(amount)
+        names.append(display_name(adult))
+        paid.append(0)
+        joined.append(now)
+    if sum(cash)>host.funds.MAX_FUNDS or min(cash)<shared_minimum(rent,len(groups)):return False
+    row=dict(zone=zid,rent=rent,groups=groups,cash=cash,paid=paid,joined=joined,
+             names=names,odd=old['odd'] if old else 0,since=old['since'] if old else now,
+             firstBill=existing,expandNext=now+DAY)
+    mgr=services.household_manager()
+    def switch(p,src,dst):
+        mgr.switch_sim_from_household_to_target_household(p,src,dst,
+            destroy_if_empty_household=False,reason=HouseholdChangeOrigin.LIVE_TRANSFER_DIALOG)
+        if p.household_id!=dst.id:raise RuntimeError('incomplete switch')
+    committed=False
     try:
+        # Keep every source household alive until the lease is confirmed.
+        for src,members,amount in sources:
+            for p in members:switch(p,src,host)
+            if not transfer_funds(amount,from_funds=src.funds,to_funds=host.funds) or src.funds.money:
+                raise RuntimeError('roommate funds')
+        if host.funds.money!=sum(cash) or sorted(p.sim_id for p in host.sim_info_gen())!=sorted(p.sim_id for p in first+incoming):
+            raise RuntimeError('roommate membership or funds')
+        if m.rent!=rent or m.owner_household_id!=owner.id or m.due_rent or m.overdue_rent or m.paid_rent_awaiting_transfer:
+            raise RuntimeError('lease changed')
+        if services.business_service().get_business_manager_for_zone(zid) is not m or not unit_owner_ready(owner):
+            raise RuntimeError('owner changed')
         if existing:
-            row['firstBill']=True
-            relocate(second,a,cash[1],False,validate=sign)
-        else:relocate(second,a,cash[1],False,lease=sign)
-    finally:
-        if (not existing or validated) and host.home_zone_id==zid and all(p.household_id==host.id for p in first+second):
-            row['family']=guest_family(host)
-            state.setdefault('shared',{})[key]=row
-            if existing:
-                request=state['vacancies'].pop(key,{})
-                field='lastSolo' if request.get('solo') else 'lastRefill'
-                state[field]='квартира #{} | {} и {} | по {} §/нед.'.format(zid,*row['names'],rent*7/2)
-                landlord_log(state,now,zid,'новые соседи | '+state[field])
-            for k in (key,other):
-                state.get('search',{}).pop(k,None)
-                book.family.get('homebuy',{}).get('plans',{}).pop(k,None)
-            landlord_log(state,now,zid,'{} и {} | совместная аренда {} §/день'.format(*row['names'],rent))
-    return key in shared_contracts()
+            if not shared_lease_valid(host,row):raise RuntimeError('original lease changed')
+        else:
+            if m.is_open or not rental_empty(zid) or not host.available_to_populate_zone() or (Lots.get_household_weight(host,*beds) or 0)<=0:
+                raise ValueError('apartment unavailable')
+            start_ep15_lease(host,zid,owner,m,True)
+        committed=True
+    except Exception as exc:
+        if existing or host.home_zone_id!=zid:
+            failed=False
+            for src,members,amount in reversed(sources):
+                for p in reversed(members):
+                    try:
+                        if p.household_id==host.id:switch(p,host,src)
+                    except Exception:failed=True
+                try:market_balance(src,amount)
+                except Exception:failed=True
+            try:market_balance(host,before)
+            except Exception:failed=True
+            if failed:
+                state['paused']=True
+                landlord_log(state,now,zid,'не подтверждён возврат жильцов, управление приостановлено')
+            raise
+        state['paused']=True
+        error(exc)
+    row['family']=guest_family(host)
+    state.setdefault('shared',{})[key]=row
+    withdraw_shared_bids(key)
+    book.family['stamp']=now
+    text='квартира #{} | {} групп | {} §/день'.format(zid,len(groups),rent)
+    if existing:
+        request=state.setdefault('vacancies',{}).pop(key,{})
+        state['lastSolo' if request.get('solo') else 'lastRefill']=text
+    landlord_log(state,now,zid,text if committed else 'проверьте заселение | '+text)
+    for k in [key]+[str(src.id) for src,_,_ in sources]:
+        state.get('search',{}).pop(k,None)
+        book.family.get('homebuy',{}).get('plans',{}).pop(k,None)
+    for src,members,_ in sources:
+        guard_effect(host.copy_rewards_inventory_from_household,src)
+        guard_effect(src.destroy_household_if_empty)
+        for p in members:guard_effect(p.inject_into_inactive_zone,zid)
+    return True
 
 # Discover existing leases as part of the daily landlord pass, including
 # apartments rented before the mod was installed. Pets stay with their owner.
@@ -197,7 +318,7 @@ def replacement_candidates(host,adult,row,people,now,state,spaces,rent):
         src=p.household
         key=str(src.id)
         if key in loans or key in state.get('guests',{}) or awaiting_home_auction(key,now):continue
-        if src.funds.money<1000+7*rent or src.funds.money+host.funds.money>host.funds.MAX_FUNDS:continue
+        if src.funds.money<=1000 or src.funds.money+host.funds.money>host.funds.MAX_FUNDS:continue
         queued=state.get('search',{}).get(key)
         if queued and queued['old']==row['zone']:continue
         members=list(src.sim_info_gen())
@@ -255,8 +376,8 @@ def refill_shared(now,people):
             owner=mgr.get(unit.owner_household_id)
             if not unit_owner_ready(owner):continue
             rent=int(unit.rent)
-            if h.funds.money<1000+7*rent:
-                row['status']='не хватает на половину аренды и резерв'
+            if h.funds.money<=1000:
+                row['status']='не хватает на резерв'
                 continue
             members=list(h.sim_info_gen())
             adult=next((p for p in members if grown(p) and estate_live(p) and story_allow('in',p)),None)
@@ -269,8 +390,9 @@ def refill_shared(now,people):
             row['status']='нет подходящих кандидатов'
             if applicants is None:
                 applicants=[p for p in people if p and p.household and not p.household.home_zone_id and grown(p)]
-            for p in replacement_candidates(h,adult,row,applicants,now,state,spaces,rent):
-                if shared_join(adult,p,(rent,zid,owner,unit),beds,now,state,existing=True):break
+            choices=replacement_candidates(h,adult,row,applicants,now,state,spaces,rent)
+            selected=shared_match(adult,choices,rent,spaces)
+            if selected:shared_join(adult,selected,(rent,zid,owner,unit),beds,now,state,existing=True)
         except Exception as exc:
             row['status']='подселение не подтверждено | '+type(exc).__name__
             error(exc)
@@ -290,7 +412,6 @@ def process_shared(now,people):
         if m.paid_rent_awaiting_transfer:continue
         beds=Lots.get_household_templates_and_bed_data(zid)
         if beds and beds[0]:flats.append((flat,beds))
-    if not flats:return
     pool={}
     solo=set()
     for p in people:
@@ -304,36 +425,55 @@ def process_shared(now,people):
         size=sum(s.is_human for s in h.sim_info_gen())
         old=state.get('search',{}).get(key,{}).get('old')
         for (rent,zid,owner,m),beds in flats:
-            if rent*14+1000>h.funds.money:break
+            if rent*28+1000>h.funds.money:break
             if zid!=old and beds[0]>=size and (Lots.get_household_weight(h,*beds) or 0)>0:
                 solo.add(key)
                 break
-        if key not in solo:pool[key]=(p,size,old)
+        if key not in solo and h.funds.money>1000:pool[key]=(p,size,old)
+    if not state.get('noRefill'):
+        for key,row in list(shared_contracts().items()):
+            if not pool:break
+            if now<row.get('expandNext',0) or shared_leader(key,now) or row.get('blocked'):continue
+            row['expandNext']=now+DAY
+            h=services.household_manager().get(int(key))
+            if not shared_lease_valid(h,row) or not search_ready(h,allow_shared=True) or guest_family(h)!=row['family']:continue
+            zid=row['zone']
+            if any(r.get('layoutBlocked') and zid in r['units'] for r in unit_records()):continue
+            m=services.business_service().get_business_manager_for_zone(zid)
+            owner=services.household_manager().get(m.owner_household_id)
+            if not unit_owner_ready(owner):continue
+            beds=Lots.get_household_templates_and_bed_data(zid)
+            if not beds or not beds[0]:continue
+            spaces=beds[0]-sum(p.is_human for p in h.sim_info_gen())
+            if spaces<1 or not h.free_slot_count:continue
+            a=next((p for p in h.sim_info_gen() if grown(p) and estate_live(p)),None)
+            if not a or not story_allow('in',a):continue
+            candidates=replacement_candidates(h,a,dict(zone=zid,departed=row.get('departed',[])),
+                [v[0] for v in pool.values()],now,state,spaces,int(m.rent))
+            selected=shared_match(a,candidates,int(m.rent),spaces,row)
+            keys=[str(p.household_id) for p in selected]
+            if selected and shared_join(a,selected,(int(m.rent),zid,owner,m),beds,now,state,existing=True):
+                for k in keys:pool.pop(k,None)
     for flat,beds in flats:
         rent,zid,owner,m=flat
         if len(pool)<2:break
         if beds[0]<2 or m.is_open or not rental_empty(zid):continue
-        options=[v for v in pool.values() if v[2]!=zid and v[1]<beds[0] and v[0].household.funds.money>=1000+7*rent]
-        options.sort(key=lambda v:(str(v[0].household_id) not in state.get('search',{}),v[0].sim_id))
-        for i,(a,size,_) in enumerate(options):
-            matches=[]
-            for b,n,_ in options[i+1:]:
-                if size+n>beds[0]:continue
+        options=[v for v in pool.values() if v[2]!=zid and v[1]<beds[0] and v[0].household.funds.money>=shared_minimum(rent,beds[0])]
+        options.sort(key=lambda v:(str(v[0].household_id) not in state.get('search',{}),v[1],v[0].sim_id))
+        for a,size,_ in options:
+            allowed=[]
+            for b,n,_ in options:
+                if a is b or size+n>beds[0] or not story_allow('out',b):continue
                 bond=min(a.relationship_tracker.get_relationship_score(b.sim_id) or 0,
                          b.relationship_tracker.get_relationship_score(a.sim_id) or 0)
-                if bond>=0:matches.append((bond,b))
-            joined=False
-            for _,b in sorted(matches,key=lambda x:-x[0]):
-                keys=str(a.household_id),str(b.household_id)
-                try:
-                    joined=shared_join(a,b,flat,beds,now,state) or shared_join(b,a,flat,beds,now,state)
-                except Exception as exc:
-                    error(exc)
-                    return
-                if joined:
-                    for key in keys:pool.pop(key,None)
-                    break
-            if joined:break
+                if bond>=0:allowed.append((bond,b))
+            candidates=[p for _,p in sorted(allowed,key=lambda x:-x[0])]
+            selected=shared_match(a,candidates,rent,beds[0]-size)
+            if not selected:continue
+            keys=[str(p.household_id) for p in [a]+selected]
+            if shared_join(a,selected,flat,beds,now,state):
+                for k in keys:pool.pop(k,None)
+                break
 
 def shared_lease_valid(h,row):
     zid=row['zone']
@@ -361,19 +501,19 @@ def shared_exit_plans(h,now,auction_zone=None):
     rent=int(unit.rent)
     cash=shared_balance(row,h.funds.money)
     members=list(h.sim_info_gen())
-    groups=([p for p in members if p.sim_id not in row['second']],
-            [p for p in members if p.sim_id in row['second']])
-    # Either original group can leave. The other keeps the same lease.
-    for i in sorted((0,1),key=lambda j:-cash[j]):
-        if cash[1-i]<1000+14*rent or cash[i]<=1000:continue
+    groups=[[p for p in members if p.sim_id in ids] for ids in shared_groups(row)]
+    required=shared_minimum(rent,len(groups)-1)
+    if any(not any(grown(p) and estate_live(p) for p in group) for group in groups):return
+    for i in sorted(range(len(groups)),key=lambda j:-cash[j]):
+        if now<row['joined'][i]+7*DAY or cash[i]<=1000:continue
+        if any(amount<required for j,amount in enumerate(cash) if j!=i):continue
         group=groups[i]
-        if not any(grown(p) and estate_live(p) for p in groups[1-i]):continue
         adult=next((p for p in group if grown(p) and estate_live(p) and not move_permission(p,None,True)),None)
         if not adult:continue
         group.sort(key=lambda p:p is not adult)
         yield dict(neighbor=True,old=[row['zone'],sorted(p.sim_id for p in group)],
                    guests=group,amount=cash[i],saved=max(0,cash[i]-5000),reserve=5000,
-                   remaining=cash[1-i],name=row['names'][i])
+                   remaining=sum(cash)-cash[i],name=row['names'][i],balances=cash)
 
 def shared_move(h,plan,zid,price,loan,now,close,renting=False,auction=False):
     from story_progression.story_progression_lot_selection import StoryProgressionLotSelection as Lots
@@ -419,6 +559,7 @@ def shared_move(h,plan,zid,price,loan,now,close,renting=False,auction=False):
         book.family.setdefault('ep15',dict(buildings={},next=now+DAY,buy=now+DAY))['failure']='проверьте заселение #{}'.format(zid)
         error(exc)
     dst=group[0].household
+    row['cash']=current['balances']
     shared_contracts().pop(key,None)
     withdraw_shared_bids(key)
     guard_effect(shared_vacancy,h,row,now)
@@ -457,9 +598,9 @@ def process_shared_exits(now):
             row['status']='нет подходящего жилья' if plans else 'ожидание расчёта или разрешения на переезд'
             if not plans and h and shared_lease_valid(h,row):
                 unit=services.business_service().get_business_manager_for_zone(row['zone'])
-                minimum=1000+14*int(unit.rent)
+                minimum=shared_minimum(int(unit.rent),len(shared_groups(row))-1)
                 if max(shared_balance(row,h.funds.money))<minimum:
-                    row['status']='чтобы остаться в квартире, одной семье нужно {} §'.format(minimum)
+                    row['status']='чтобы остаться в квартире, каждой оставшейся семье нужно {} §'.format(minimum)
             for plan in plans:
                 if plan['saved'] and split_vacant_home(h,plan,offers,now):break
             if not plans or key not in shared_contracts() or now<row.get('retryMove',0):continue
@@ -516,14 +657,16 @@ def report_shared(out,mode):
     for key,row in list(rows.items())[:8]:
         h=services.household_manager().get(int(key))
         if not h:continue
-        x,y=shared_balance(row,h.funds.money)
+        groups=shared_groups(row)
+        balances=shared_balance(row,h.funds.money)
         m=services.business_service().get_business_manager_for_zone(row['zone'])
         rate=int(m.rent) if m and m.is_open and m.rent else row['rent']
-        out('#{} | {} и {} | по {} §/нед. | уплачено {} и {} § | остатки {} и {} §'.format(
-            row['zone'],row['names'][0],row['names'][1],rate*7/2,row['paid'][0],row['paid'][1],x,y))
+        out('#{} | семей {} | в среднем {:.2f} §/нед. на семью'.format(row['zone'],len(groups),rate*7/len(groups)))
+        for i,name in enumerate(row['names']):
+            out('{} | уплачено {} § | остаток {} §'.format(name,row['paid'][i],balances[i]))
         leader=shared_leader(key,now)
         if leader:
             zone,amount,sid=leader
-            name=row['names'][int(sid in row['second'])]
+            name=next((row['names'][i] for i,g in enumerate(groups) if sid in g),'NPC')
             out('{} лидирует | дом #{} | ставка {} §'.format(name,zone,amount))
         else:out(row.get('status','первая неделя совместной аренды'))

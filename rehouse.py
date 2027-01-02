@@ -206,7 +206,10 @@ def guest_family(h):
 def save_guest_income(info,gained):
     shared=shared_contracts().get(str(info.household_id))
     if shared:
-        shared['cash'][int(info.sim_id in shared['second'])]+=int(gained)
+        for i,ids in enumerate(shared_groups(shared)):
+            if info.sim_id in ids:
+                shared['cash'][i]+=int(gained)
+                break
         return
     state=book.family.get('landlords',{})
     row=state.get('guests',{}).get(str(info.household_id))
