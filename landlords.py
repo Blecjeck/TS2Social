@@ -180,6 +180,8 @@ def report_landlords(out,mode):
         else:state['noEvictions']=mode=='evictoff'
         if mode in ('off','evictoff'):
             for row in state.get('units',{}).values():row.pop('late',None)
+            for row in shared_contracts().values():
+                for item in row.get('arrears',{}).values():item['since']=None
         book.family['stamp']=now
     active=enabled and changes_enabled and family_enabled and not state.get('paused') and not book.family.get('ep15',{}).get('paused')
     out('Управление '+('ON' if active else 'OFF')+' | выселение '+('ON' if active and not state.get('noEvictions') else 'OFF'))

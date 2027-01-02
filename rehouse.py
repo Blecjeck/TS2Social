@@ -60,7 +60,7 @@ def address_budget(h):
         if r.get('finance'):weekly+=share_weekly(r,h)
     return max(0,(h.funds.money-1000-2*weekly)//14)
 
-def search_relatives(h,members):
+def search_relatives(h,members,avoid=None):
     best=None
     for p in members:
         if not p.is_human:continue
@@ -70,7 +70,7 @@ def search_relatives(h,members):
                 if not q or not estate_live(q) or not grown(q):continue
                 dst=q.household
                 if str(dst.id) in book.family.get('landlords',{}).get('guests',{}):continue
-                if dst is h or not dst.home_zone_id or dst.free_slot_count<len(members):continue
+                if dst.id==avoid or dst is h or not dst.home_zone_id or dst.free_slot_count<len(members):continue
                 if dst.funds.money+h.funds.money>dst.funds.MAX_FUNDS:continue
                 if not search_ready(dst) or not story_allow('in',q):continue
                 loan=book.family.get('mortgage',{}).get('loans',{}).get(str(dst.id))
@@ -109,7 +109,7 @@ def find_address(h,row,flats,now):
     if not empty_inventory(h):
         row['reason']+=' | объединение отложено из-за багажа семьи'
         return
-    host=search_relatives(h,members)
+    host=search_relatives(h,members,row.get('avoidHost'))
     if host and not h.home_zone_id:
         target=host.household_id
         guests=dict(ids=[p.sim_id for p in members],old=row['old'],saved=h.funds.money,
