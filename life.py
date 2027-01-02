@@ -374,6 +374,8 @@ def background_tick(handle):
         guard_effect(observe_accident,now)
         try:observe_marriages(people,now)
         except Exception as exc:error(exc)
+        busy_parents=set()
+        guard_effect(process_parenting,now,people,busy_parents)
         for info in people:
             try:
                 if not eligible_life(info):continue
@@ -381,7 +383,7 @@ def background_tick(handle):
                 if info.sim_id%6!=now//60%6:continue
                 if info.is_instanced():
                     check_life(info,personal(info,now),now)
-                else:background_one(info,now)
+                elif info.sim_id not in busy_parents:background_one(info,now)
             except Exception as exc:error(exc)
         guard_effect(review_shared,now)
         guard_effect(manage_rentals,now)

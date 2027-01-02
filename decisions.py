@@ -44,9 +44,14 @@ OFFERS=compile_offers()
 def temperament(info,traits):
     # Stable secondary differences for sims with the same three CAS traits.
     result={'':0.5}
+    lessons={}
+    if not previewing and age_name(info) in ('toddler','child','teen') and parenting_ready():
+        lessons=book.family.get('parenting',{}).get(str(info.sim_id),{}).get('lessons',{})
     for high,low in AXES:
         tilt=int(high in traits)-int(low in traits)
         base=0.5+0.34*tilt+0.18*(rank_seed(info.sim_id,0,high)-0.5)
+        if lessons:
+            base=max(.02,min(.98,base+.01*(lessons.get(high,0)-lessons.get(low,0))))
         result[high],result[low]=base,1-base
     return result
 

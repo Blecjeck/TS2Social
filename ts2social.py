@@ -42,6 +42,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # FAMILY_CODE
 # HOUSING_CODE
 # CARE_CODE
+# PARENTING_CODE
 # EVENT_CODE
 # RELATION_CODE
 # CHEMISTRY_CODE
@@ -308,6 +309,7 @@ def remember(interaction):
     if rejected:
         if 'reject' not in name and 'decline' not in name:name+='_rejected'
     else:
+        guard_effect(parenting_done,sim.sim_info,interaction.target,name,now)
         guard_effect(observe_interaction,sim.sim_info,target,name,now,interaction)
         if target and target is not sim.sim_info:
             guard_effect(witness_romance,sim.sim_info,target,k,name,now)
@@ -404,6 +406,18 @@ def factor(sim,k,target,now,name=''):
         if modifier<=0.5:weight=min(weight,0.5)
     return bound_decision(k,weight,values,decision)
 
+def autonomous_score(sim,action,score,target,now):
+    k=eligible(score,action)
+    if type(score) not in (int,float) or score<=0:return None,1
+    name=label(action)
+    if not k and action_kind(name)=='idle':return None,1
+    bonus=1
+    if target is not None and parenting_enabled and duty_kind(name):
+        try:bonus=duty_weight(sim,target,name,now)
+        except Exception as exc:error(exc)
+    if not k:return ('parenting' if bonus!=1 else None),bonus
+    return k,factor(sim,k,target,now,name)*bonus
+
 def install():
     mix=_MixerAutonomy._create_and_score_mixers
     full=FullAutonomy._calculate_interaction_score
@@ -422,9 +436,8 @@ def install():
                 stats['mixer']+=1
                 now=clock()
                 for action,(score,aop) in scores.items():
-                    k=eligible(score,action)
+                    k,mult=autonomous_score(sim,action,score,aop.target,now)
                     if k:
-                        mult=factor(sim,k,aop.target,now,label(action))
                         record_candidate(sim,k,score,mult,now)
                         if mult!=1:
                             scores[action]=(score*mult,aop)
@@ -442,10 +455,9 @@ def install():
                     trace['household']+=1
                     return result
                 stats['full']+=1
-                k=eligible(score,interaction.affordance)
+                now=clock()
+                k,mult=autonomous_score(sim,interaction.affordance,score,interaction.target,now)
                 if k:
-                    now=clock()
-                    mult=factor(sim,k,interaction.target,now,label(interaction.affordance))
                     record_candidate(sim,k,score,mult,now)
                     if mult!=1:
                         changed(k,mult)
@@ -467,7 +479,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.54 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.55 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -601,6 +613,10 @@ def install():
     @commands.Command('ts2social.homebuy',command_type=commands.CommandType.Live)
     def show_homebuy(mode:str='',_connection=None):
         report_homebuy(commands.CheatOutput(_connection),mode.lower())
+
+    @commands.Command('ts2social.parenting',command_type=commands.CommandType.Live)
+    def show_parenting(mode:str='',_connection=None):
+        report_parenting(commands.CheatOutput(_connection),mode.lower())
 
     @commands.Command('ts2social.shared',command_type=commands.CommandType.Live)
     def show_shared(mode:str='',_connection=None):
