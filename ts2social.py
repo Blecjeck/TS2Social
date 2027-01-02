@@ -47,6 +47,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # RELATION_CODE
 # SCHOOL_CODE
 # UNIVERSITY_CODE
+# DORMS_CODE
 # CHEMISTRY_CODE
 # NEIGHBORHOOD_CODE
 # EMPLOYMENT_CODE
@@ -496,7 +497,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.57 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.58 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -630,6 +631,10 @@ def install():
     @commands.Command('ts2social.homebuy',command_type=commands.CommandType.Live)
     def show_homebuy(mode:str='',_connection=None):
         report_homebuy(commands.CheatOutput(_connection),mode.lower())
+
+    @commands.Command('ts2social.dorms',command_type=commands.CommandType.Live)
+    def show_dorms(mode:str='',_connection=None):
+        report_dorms(commands.CheatOutput(_connection),mode.lower())
 
     @commands.Command('ts2social.university',command_type=commands.CommandType.Live)
     def show_university(mode:str='',_connection=None):

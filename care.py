@@ -20,9 +20,9 @@ def visiting_pair(a,b,now):
             return True
     return False
 
-def care_allowed(p):
+def care_allowed(p,campus=False):
     h=p.household
-    return (p.is_npc and h and not pack_reserved(p) and h.id!=services.active_household_id() and not h.hidden
+    return (p.is_npc and h and not pack_reserved(p,campus) and h.id!=services.active_household_id() and not h.hidden
             and not getattr(h,'is_player_household',False) and not getattr(p,'is_dead',False)
             and not getattr(p,'is_ghost',False) and not services.hidden_sim_service().is_hidden(p.sim_id))
 

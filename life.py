@@ -57,8 +57,9 @@ SPECIAL_TRAITS=set(('trait_grimreaper trait_bonehilda trait_guidry trait_isbutle
 SPECIAL_PREFIX=('trait_magicsage_', 'trait_hidden_skeleton', 'trait_hidden_professornpc_',
                 'trait_hidden_cottageworld_npc_', 'trait_specialnpcs_ep16specialnpc_')
 
-def pack_reserved(info):
-    if getattr(info,'travel_group_id',0) or getattr(info,'roommate_zone_id',0):return True
+def pack_reserved(info,campus=False):
+    resident=campus and campus_member(info)
+    if getattr(info,'travel_group_id',0) or (getattr(info,'roommate_zone_id',0) and not resident):return True
     travel=getattr(info,'is_in_travel_group',False)
     if callable(travel):travel=travel()
     if travel:return True
@@ -66,11 +67,12 @@ def pack_reserved(info):
     if any('_npc_' in label(job) for job in jobs.values()):return True
     for trait in getattr(info,'get_traits',lambda:())() or ():
         name=label(trait)
+        if resident and name=='trait_roommatenpc_standard':continue
         if name in SPECIAL_TRAITS or name.startswith(SPECIAL_PREFIX):return True
         if name.startswith('trait_batuu_') and name.endswith('_identifier'):return True
     return False
 
-def away(info):
+def away(info,campus=False):
     if not eligible_life(info) or not getattr(info,'household_id',0):return False
     if info.household_id==services.active_household_id():return False
     if info.is_instanced():return False
@@ -80,7 +82,7 @@ def away(info):
     if not home or getattr(home,'hidden',False) or getattr(home,'is_player_household',False):return False
     hidden=getattr(services,'hidden_sim_service',lambda:None)()
     if hidden and hidden.is_hidden(info.sim_id):return False
-    if pack_reserved(info):return False
+    if pack_reserved(info,campus):return False
     work=getattr(getattr(info,'career_tracker',None),'currently_at_work',False)
     return not (work() if callable(work) else work)
 
@@ -379,6 +381,7 @@ def background_tick(handle):
         busy_parents=set()
         students=[]
         guard_effect(uni_tick,now,people,busy_parents,students)
+        guard_effect(dorm_tick,now,people,busy_parents)
         pupils=[]
         guard_effect(school_morning,now,people,busy_parents,pupils)
         guard_effect(process_parenting,now,people,busy_parents)

@@ -106,7 +106,7 @@ def uni_term_award(c,dt,r,now):
     if dt.current_credits<=r.get('credits',0):return
     r['paidTerm']=term
     gpa=dt.get_gpa()
-    if not uni_grants or not uni_stipends or not away(c) or gpa is None:return
+    if not uni_grants or not uni_stipends or not away(c,campus=True) or gpa is None:return
     if dt.get_active_scholarships() or dt.get_accepted_scholarships() or dt.get_pending_scholarships():return
     points=max(0,min(1000,round(gpa*250)))
     amount=next((v for cutoff,v in UNI_MERIT if points>=cutoff),0)
@@ -191,7 +191,7 @@ def uni_bonus(sim,target,name,k,now):
     action=uni_kind(name)
     if not action and k not in ('talk','greet','homework','study'):return 1
     dt=getattr(c,'degree_tracker',None)
-    if not uni_student(dt) or not estate_home(c.household) or not care_allowed(c):return 1
+    if not uni_student(dt) or not estate_home(c.household) or not care_allowed(c,campus=True):return 1
     if not action and k in ('talk','greet'):
         peer=getattr(target,'sim_info',None)
         other=getattr(peer,'degree_tracker',None)
@@ -208,7 +208,7 @@ def uni_bonus(sim,target,name,k,now):
 def uni_done(c,name,now):
     if not uni_enabled or not c.is_npc or not uni_kind(name) or not uni_ready() or age_name(c) not in ADULTS:return
     dt=getattr(c,'degree_tracker',None)
-    if not uni_student(dt) or not estate_home(c.household) or not care_allowed(c):return
+    if not uni_student(dt) or not estate_home(c.household) or not care_allowed(c,campus=True):return
     r=uni_record(c,now)
     r['studied']=now
     uni_mark(r,uni_kind(name),now)
@@ -242,7 +242,7 @@ def uni_watch(c,dt,status,now,busy,students):
         busy.add(c.sim_id)
         uni_mark(r,'classroom',now)
         return
-    if away(c) and now-r.get('studied',-DAY)>=120:
+    if away(c,campus=True) and now-r.get('studied',-DAY)>=120:
         students.append((c,dt,r,slots))
 
 def uni_review(c,dt,r,slots,now):
@@ -291,7 +291,7 @@ def uni_meet(c,dt,r,students,busy,now):
         same=dt.get_major()==other_dt.get_major()
         matches.append((same+rank_seed(c.sim_id+other.sim_id,day,'campus'),other,row,same,other_dt,slots))
     for _,other,row,same,other_dt,slots in sorted(matches,key=lambda item:-item[0])[:5]:
-        if not away(other) or not story_allow('friends',other) or native_rel(c,other.sim_id)<0:continue
+        if not away(other,campus=True) or not story_allow('friends',other) or native_rel(c,other.sim_id)<0:continue
         if book.feelings(c.sim_id,other.sim_id,now)[0] or book.feelings(other.sim_id,c.sim_id,now)[0]:continue
         if any(distress(v) for k,v in read_motives(other).items() if k in ('energy','hunger','bladder')):continue
         group=same and r.get('studied',-DAY)//DAY!=day and row.get('studied',-DAY)//DAY!=day
@@ -305,7 +305,7 @@ def uni_meet(c,dt,r,students,busy,now):
             uni_mark(state,'group' if group else 'party',now)
             personal(actor,now).update(activity=action,met=peer.sim_id)
             guard_effect(fulfill,actor,action,now,peer.sim_id)
-        guard_effect(friendship,c,personal(c,now),now)
+        guard_effect(friendship,c,personal(c,now),now,True)
         guard_effect(pair_result,c,other,'awaycontact',now)
         if action=='talk':guard_effect(relay_story,c,other,now)
         uni_stats['meetings']+=1
@@ -313,7 +313,7 @@ def uni_meet(c,dt,r,students,busy,now):
     return False
 
 def uni_free(c,dt,r,slots,students,busy,now):
-    if c.sim_id in busy or not away(c):return
+    if c.sim_id in busy or not away(c,campus=True):return
     day=now//DAY
     axes,needs,urgent=decision_state(c,read_traits(c)[1],read_motives(c))
     if urgent:
@@ -342,9 +342,9 @@ def uni_tick(now,people,busy,students):
             if dt is None:continue
             status=uni_status(dt)
             r=rows.get(str(c.sim_id),{})
-            candidate=status=='NONE' and age_name(c)=='youngadult' and 9<=hour<16
+            candidate=status=='NONE' and not dorm_row(c) and age_name(c)=='youngadult' and 9<=hour<16
             if not candidate and status not in ('ENROLLED','PROBATION') and not r:continue
-            if not estate_home(c.household) or not care_allowed(c) or getattr(c,'is_played_sim',False):continue
+            if not estate_home(c.household) or not care_allowed(c,campus=True) or getattr(c,'is_played_sim',False):continue
             if candidate:
                 intake.append((r.get('applied',now),rank_seed(c.sim_id,now//DAY,'queue'),c,dt))
             elif status!='NONE' and story_allow(None,c):uni_watch(c,dt,status,now,busy,students)

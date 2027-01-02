@@ -126,10 +126,10 @@ def job_day(info,s,now):
         fulfill(info,'promotion',now)
         if job.user_level>=10:fulfill(info,'worktop',now)
 
-def friendship(info,s,now):
+def friendship(info,s,now,campus=False):
     if not s['met']:return
     peer=services.sim_info_manager().get(s['met'])
-    if not peer or not away(peer) or peer.sim_id==info.sim_id:return
+    if not peer or not away(peer,campus) or peer.sim_id==info.sim_id:return
     if not story_allow('friends',info,peer):return
     ledger=s.setdefault('socialDays',{})
     day=now//1440
