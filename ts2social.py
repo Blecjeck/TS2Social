@@ -46,6 +46,7 @@ FRIENDLY = {'hug','comfort','appreciate','talk','gift','entertain'}
 # EVENT_CODE
 # RELATION_CODE
 # SCHOOL_CODE
+# UNIVERSITY_CODE
 # CHEMISTRY_CODE
 # NEIGHBORHOOD_CODE
 # EMPLOYMENT_CODE
@@ -310,6 +311,7 @@ def remember(interaction):
     if rejected:
         if 'reject' not in name and 'decline' not in name:name+='_rejected'
     else:
+        guard_effect(uni_done,sim.sim_info,name,now)
         guard_effect(school_done,sim.sim_info,name,now)
         guard_effect(parenting_done,sim.sim_info,interaction.target,name,now)
         guard_effect(observe_interaction,sim.sim_info,target,name,now,interaction)
@@ -423,6 +425,13 @@ def autonomous_score(sim,action,score,target,now):
             if not k and school_bonus!=1:return 'school',school_bonus
             bonus*=school_bonus
         except Exception as exc:error(exc)
+    if uni_enabled and sim.sim_info.is_human and (k in ('talk','greet','study','homework') or uni_kind(name)):
+        try:
+            if uni_ready() and age_name(sim.sim_info) in ADULTS:
+                adjustment=uni_bonus(sim,target,name,k,now)
+                if not k and adjustment!=1:return 'university',adjustment
+                bonus*=adjustment
+        except Exception as exc:error(exc)
     if not k:return ('parenting' if bonus!=1 else None),bonus
     return k,factor(sim,k,target,now,name)*bonus
 
@@ -487,7 +496,7 @@ def install():
     @commands.Command('ts2social.status',command_type=commands.CommandType.Live)
     def status(_connection=None):
         out=commands.CheatOutput(_connection)
-        out('TS2 Social 0.56 '+('ON' if enabled else 'OFF'))
+        out('TS2 Social 0.57 '+('ON' if enabled else 'OFF'))
         report_family(out,False)
         report_changes(out)
         out('Lives={} | scheduled={} | '.format(len(book.lives),alarm_handle is not None)+' '.join('{}={}'.format(k,v) for k,v in LIFE_STATS.items()))
@@ -621,6 +630,10 @@ def install():
     @commands.Command('ts2social.homebuy',command_type=commands.CommandType.Live)
     def show_homebuy(mode:str='',_connection=None):
         report_homebuy(commands.CheatOutput(_connection),mode.lower())
+
+    @commands.Command('ts2social.university',command_type=commands.CommandType.Live)
+    def show_university(mode:str='',_connection=None):
+        report_university(commands.CheatOutput(_connection),mode.lower())
 
     @commands.Command('ts2social.school',command_type=commands.CommandType.Live)
     def show_school(mode:str='',_connection=None):

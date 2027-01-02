@@ -377,10 +377,13 @@ def background_tick(handle):
         try:observe_marriages(people,now)
         except Exception as exc:error(exc)
         busy_parents=set()
+        students=[]
+        guard_effect(uni_tick,now,people,busy_parents,students)
         pupils=[]
         guard_effect(school_morning,now,people,busy_parents,pupils)
         guard_effect(process_parenting,now,people,busy_parents)
         guard_effect(school_afternoon,now,pupils,busy_parents)
+        guard_effect(uni_evening,now,students,busy_parents)
         for info in people:
             try:
                 if not eligible_life(info):continue

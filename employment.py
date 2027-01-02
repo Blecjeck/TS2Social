@@ -132,7 +132,7 @@ def change_work(info,s,now,action,old,new=None):
 def employment_turn(info,s,now):
     day=now//DAY
     if now%DAY<480 or s.get('workCheck',-1)>=day or not work_ready(info):return
-    if not story_allow(None,info):return
+    if not story_allow(None,info) or uni_job_hold(info,now):return
     s['workCheck']=day
     current=next(iter(info.career_tracker.careers.values()),None)
     uid=current.guid64 if current else 0

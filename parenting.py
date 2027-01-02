@@ -228,7 +228,7 @@ def household_duties(h,now,busy):
     if not kids or not story_allow(None,kids[0]):return
     adults=[]
     for p in members:
-        if not grown(p) or not care_allowed(p) or not free_for_contact(p):continue
+        if p.sim_id in busy or not grown(p) or not care_allowed(p) or not free_for_contact(p):continue
         own=read_motives(p)
         strain=max(distress(own.get(need,0)) for need in ('energy','hunger','bladder'))
         if strain>=3:continue
