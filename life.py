@@ -352,6 +352,8 @@ def background_one(info,now):
         preferred=[k for k in PATHS[s['goal']] if k in HOBBIES]
         pool=(active if rank_seed(info.sim_id,period,'wish')<0.43 else []) or preferred or HOBBIES
         if age_name(info)=='child':pool=[k for k in pool if k in ('homework','read','tv','chess','play','game','piano','dance')] or ['play']
+        if school_ready() and book.family.get('school',{}).get(str(info.sim_id),{}).get('seen')==now:
+            pool=[k for k in pool if k!='homework'] or ['read']
         s['activity']=choose_pastime(info,pool,period,(values,decision),s.get('activity'))
     if changes_enabled:apply_progress(info,s,now)
     if changes_enabled and family_enabled:
@@ -375,7 +377,10 @@ def background_tick(handle):
         try:observe_marriages(people,now)
         except Exception as exc:error(exc)
         busy_parents=set()
+        pupils=[]
+        guard_effect(school_morning,now,people,busy_parents,pupils)
         guard_effect(process_parenting,now,people,busy_parents)
+        guard_effect(school_afternoon,now,pupils,busy_parents)
         for info in people:
             try:
                 if not eligible_life(info):continue

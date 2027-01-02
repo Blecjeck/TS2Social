@@ -231,7 +231,10 @@ def hourly_events(info,now):
     returned=s.get('wasWorking',False) and not busy
     s['wasWorking']=busy
     if returned:
-        fulfill(info,'homeworkreturn' if age_name(info) in ('child','teen') else 'workreturn',now)
+        pupil=age_name(info) in ('child','teen')
+        observed=school_ready() and book.family.get('school',{}).get(str(info.sim_id),{}).get('seen')==now
+        if not pupil or not observed:
+            fulfill(info,'homeworkreturn' if pupil else 'workreturn',now)
     if any(t[0]<=now for t in s.get('timers',())):personal(info,now)
     if info.is_instanced():
         sim=info.get_sim_instance() if hasattr(info,'get_sim_instance') else None

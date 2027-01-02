@@ -156,7 +156,9 @@ def child_options(c,now,row):
             offer('bath',32 if hour==19 else 0,720)
     if age!='teen':offer('bed',47 if hour==(20 if small or age=='toddler' else 21) else 0,600)
     offer('soothe',0)
-    if age in ('child','teen') and 8<=hour<15:return []
+    school=book.family.get('school',{}).get(str(c.sim_id),{}) if school_ready() else {}
+    watched=school.get('seen')==now
+    if age in ('child','teen') and not watched and 8<=hour<15:return []
     if 6<=hour<21:
         offer('play',14)
         offer('cuddle',16,480)
@@ -165,7 +167,10 @@ def child_options(c,now,row):
         if age=='toddler':
             for kind in ('walk','talk','think','manners'):offer(kind,21,900)
         if age in ('child','teen'):
-            if 15<=hour<=19:offer('study',35,1200)
+            if 15<=hour<=19:
+                if not watched:offer('study',35,1200)
+                elif school.get('pending') and (school['performance']<0 or school['progress'] or
+                         rank_seed(c.sim_id,now//DAY,'help')<.32):offer('study',35,1200)
             behavior=row.get('behavior')
             if behavior and 0<=now-behavior[0]<720:offer(behavior[1],40,360)
             else:offer('guide',18,960)
@@ -219,7 +224,7 @@ def duty_bond(p,c,now):
 def household_duties(h,now,busy):
     if not estate_home(h) or not h.home_zone_id:return
     members=list(h.sim_info_gen())
-    kids=[c for c in members if c.is_human and age_name(c) in DEPENDENTS and care_allowed(c) and free_for_contact(c)]
+    kids=[c for c in members if c.sim_id not in busy and c.is_human and age_name(c) in DEPENDENTS and care_allowed(c) and free_for_contact(c)]
     if not kids or not story_allow(None,kids[0]):return
     adults=[]
     for p in members:
@@ -254,6 +259,7 @@ def household_duties(h,now,busy):
         log_duty(p,c,kind,now,False)
         guard_effect(duty_relief,c,kind)
         guard_effect(duty_skill,c,kind)
+        if kind=='study':guard_effect(school_help,c,now)
         if bond:
             book.family['parenting'][str(c.sim_id)]['bond']=now
             guard_effect(duty_bond,p,c,now)
